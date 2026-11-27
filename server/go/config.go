@@ -73,7 +73,8 @@ type ServerConfig struct {
 	BaseDir          string        `json:"base_dir"`
 	AppsDir          string        `json:"apps_dir"`
 	SitesDir         string        `json:"sites_dir"`
-	TurnURIs         []string      `json:"turn_uris"` // Chat calls: coturn (chat_call.go); the secret is config/turn_secret
+	SitesHost        string        `json:"sites_host"` // a host name that serves ONLY the sites, unsandboxed (sites.go)
+	TurnURIs         []string      `json:"turn_uris"`  // Chat calls: coturn (chat_call.go); the secret is config/turn_secret
 	TLS              TLSConfig     `json:"tls"`
 	Admin            *AdminAccount `json:"admin"`
 	AdminLang        *string       `json:"admin_lang"`
@@ -170,6 +171,7 @@ func LoadConfig(path string) (*Config, error) {
 		readField(cfg.raw.Fields(), "base_dir", &cfg.Server.BaseDir)
 		readField(cfg.raw.Fields(), "apps_dir", &cfg.Server.AppsDir)
 		readField(cfg.raw.Fields(), "sites_dir", &cfg.Server.SitesDir)
+		readField(cfg.raw.Fields(), "sites_host", &cfg.Server.SitesHost)
 		readField(cfg.raw.Fields(), "turn_uris", &cfg.Server.TurnURIs)
 		readField(cfg.raw.Fields(), "push_contact", &cfg.Server.PushContact)
 		readField(cfg.raw.Fields(), "tls", &cfg.Server.TLS)
@@ -212,6 +214,17 @@ func LoadConfig(path string) (*Config, error) {
 	cfg.RememberTTL = time.Duration(intOr(cfg.Server.RememberDays, 30)) * 24 * time.Hour
 	cfg.TrashDays = intOr(cfg.Server.TrashDays, 30)
 	return cfg, nil
+}
+
+// SitesHostName is "sites_host" in lower case, or "" when there is none: the
+// host name (e.g. "web.example.com") that serves the web sites ALONE, on an
+// origin of their own (sites.go, sitesHostFirst). Hand-set in server.json only,
+// read at startup (a change needs a restart); merged() keeps the key, as it
+// keeps every key it does not manage.
+func (c *Config) SitesHostName() string {
+	var host string
+	c.Read(func(s *ServerConfig) { host = s.SitesHost })
+	return strings.ToLower(strings.TrimSpace(host))
 }
 
 // SitesPath is the folder of plain web sites (sites.go), or "" when there are

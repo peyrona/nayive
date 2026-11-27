@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,6 +84,64 @@ func TestSites(t *testing.T) {
 	if resp.StatusCode != http.StatusFound ||
 		!strings.HasPrefix(resp.Header.Get("Location"), URLPrefix+"/login.html") {
 		t.Errorf("GET / = %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+// TestSitesHost - "sites_host" serves the sites alone, with no sandbox; every
+// Nayive route is a 404 there; Nayive's own host keeps the sandboxed sites.
+// "sites_host" is read when the URL table is built, so each part builds it
+// again (srv.routes()) after changing the setting.
+func TestSitesHost(t *testing.T) {
+	srv, _, _ := newSitesServer(t)
+	srv.cfg.Update(func(c *ServerConfig) { c.SitesHost = " Web.Example.TEST " })
+	h := srv.routes()
+
+	get := func(host, path string) (*http.Response, string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = "nayive.example.test" // Nayive's own host
+		if host != "" {
+			req.Host = host
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		resp := rec.Result()
+		return resp, rec.Body.String()
+	}
+
+	// On the sites host (any case, any port, a trailing dot): the site, unsandboxed.
+	for _, host := range []string{"web.example.test", "WEB.example.test:8443", "web.example.test."} {
+		resp, body := get(host, "/cv/")
+		if resp.StatusCode != http.StatusOK || body != "<h1>cv</h1>" {
+			t.Errorf("%s /cv/ = %d %q", host, resp.StatusCode, body)
+		}
+		if csp := resp.Header.Get("Content-Security-Policy"); strings.Contains(csp, "sandbox") {
+			t.Errorf("%s /cv/ is sandboxed: %q", host, csp)
+		}
+	}
+	// Nothing of Nayive's on the sites host: the front door, the apps, the API.
+	for _, path := range []string{"/", URLPrefix + "/", URLPrefix + "/login.html", "/api/whoami", "/api/login", "/apps/x", "/api/", "/nope/"} {
+		if resp, body := get("web.example.test", path); resp.StatusCode != http.StatusNotFound || body != "Not found.\n" {
+			t.Errorf("web host %s = %d %q, want the plain 404", path, resp.StatusCode, body)
+		}
+	}
+	// The traversal guard still stands in front of it.
+	if resp, _ := get("web.example.test", "/cv/../api/"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("web host /cv/../api/ = %d, want 403", resp.StatusCode)
+	}
+	// Nayive's own host: unchanged - the site sandboxed, the front door there.
+	resp, _ := get("", "/cv/")
+	if csp := resp.Header.Get("Content-Security-Policy"); resp.StatusCode != http.StatusOK || !strings.Contains(csp, "sandbox") {
+		t.Errorf("own host /cv/ = %d, CSP %q - want the sandbox", resp.StatusCode, csp)
+	}
+	if resp, _ := get("", "/api/whoami"); resp.StatusCode == http.StatusNotFound {
+		t.Errorf("own host /api/whoami = 404, want Nayive's answer")
+	}
+	// No "sites_host": every host is Nayive's.
+	srv.cfg.Update(func(c *ServerConfig) { c.SitesHost = "" })
+	h = srv.routes()
+	if resp, _ := get("web.example.test", "/api/whoami"); resp.StatusCode == http.StatusNotFound {
+		t.Errorf("sites_host off: /api/whoami = 404, want Nayive's answer")
 	}
 }
 

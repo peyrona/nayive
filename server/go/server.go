@@ -359,6 +359,7 @@ func (s *Server) routes() http.Handler {
 	// collapsePath goes INSIDE refuseTraversal, so the ".." guard still reads the
 	// raw path: collapsing first would let "/nayive/..//config" past it.
 	var h http.Handler = mux
+	h = s.sitesHostFirst(h) // "sites_host": the web sites alone, no Nayive (sites.go)
 	h = collapsePath(h)
 	h = refuseTraversal(h)
 	h = securityHeaders(h)
