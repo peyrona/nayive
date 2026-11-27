@@ -247,12 +247,22 @@ function onTripMerged( path, body )
 // with the merged one against `open` (a row the other device added or re-typed
 // comes in; one this sheet removed stays out). `open` then becomes the merged
 // copy. Saving the stale draft used to drop the other device's edits, and its
-// new document counted as "removed here" - its file went to the bin. True when
-// the draft changed (the sheet is drawn again from it).
+// new document counted as "removed here" - its file went to the bin. A field
+// the merge removed (the other device cleared the photo folder, turned the
+// position back on) leaves `open`, and leaves the draft too when the sheet had
+// not changed it: it came back on Save (C11-02). True when the draft changed
+// (the sheet is drawn again from it).
 function patchDraft( draft, open, merged )
 {
     const S      = AyniStore;
     const before = JSON.stringify( draft );
+
+    Object.keys( open ).forEach( function( k )
+    {
+        if( k.charAt( 0 ) === '_' || k in merged ) return;
+        if( JSON.stringify( draft[ k ] ) === JSON.stringify( open[ k ] ) ) delete draft[ k ];
+        delete open[ k ];
+    } );
 
     Object.keys( merged ).forEach( function( k )
     {

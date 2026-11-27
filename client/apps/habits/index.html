@@ -652,6 +652,9 @@
             // that as an empty list is exactly what would let the next save
             // overwrite the real file. The store drives the indicator.
 
+            // A sheet opened while this GET was out keeps working on the same
+            // habit, by id, as after a merge (C9-04).
+            if( hs && hs.h ) hs.h = habits.find( x => x.id === hs.h.id ) || hs.h;
             render();
         }
 
@@ -946,6 +949,10 @@
             $( 'archiveBtn' ).textContent = h && h.archived ? T( 'habits.restore' ) : T( 'habits.archive' );
             $( 'deleteBtn' ).hidden = ! h;
 
+            // What the sheet shows: Save writes only what differs from it (C9-01).
+            hs.was = { name: $( 'nameInput' ).value.trim(), target: $( 'targetInput' ).value,
+                       icon: hs.icon, color: hs.color, days: hs.days.slice().sort().join() };
+
             document.getElementById( 'habitSheetBackdrop' ).showModal();
             if( ! h ) setTimeout( function() { $( 'nameInput' ).focus(); }, 60 );
         }
@@ -1000,12 +1007,23 @@
             const target = t >= 2 ? t : null;
             const days   = hs.days.slice();          // "Personalizado" with nothing ticked = every day
             const editing = !! hs.h;
-            const old     = hs.h;                    // untouched below: the edit makes a new object
+            let   old     = hs.h;                    // untouched below: the edit makes a new object
+            let   saved   = target;                  // the target the habit has after this save
 
             if( editing )
             {
                 const i = habits.findIndex( x => x.id === hs.h.id );   // by id: a merge may have replaced it
-                const upd = H.normalise( Object.assign( {}, hs.h, { name, icon: hs.icon, color: hs.color, days, target } ) );
+                if( i !== -1 ) old = habits[ i ];
+                // Only what the sheet changed: a field left as it opened keeps what
+                // a merge or a re-read brought in meanwhile (C9-01).
+                const w = hs.was, ch = {};
+                if( name     !== w.name  ) ch.name  = name;
+                if( hs.icon  !== w.icon  ) ch.icon  = hs.icon;
+                if( hs.color !== w.color ) ch.color = hs.color;
+                if( days.slice().sort().join() !== w.days ) ch.days = days;
+                if( $( 'targetInput' ).value !== w.target ) ch.target = target;
+                const upd = H.normalise( Object.assign( {}, old, ch ) );
+                saved = upd.target;
                 if( i !== -1 ) habits[ i ] = upd; else habits.push( upd );
             }
             else
@@ -1022,8 +1040,8 @@
             // and no target drops them all: raising it again cannot bring back
             // "4 of 5". Only then the toast carries an Undo.
             const oldCounts = editing ? Object.keys( old.counts || {} ) : [];
-            const lost = editing && old.target && ( target
-                       ? target < old.target && oldCounts.some( d => old.counts[ d ] >= target )
+            const lost = editing && old.target && ( saved
+                       ? saved < old.target && oldCounts.some( d => old.counts[ d ] >= saved )
                        : oldCounts.length > 0 );
             if( ! lost ) { Ayni.toast( 'ok', editing ? T( 'habits.saved' ) : T( 'habits.created' ) ); return; }
 
@@ -1047,7 +1065,8 @@
         function toggleArchive()
         {
             if( ! hs || ! hs.h || ! canEdit() ) return;
-            const h   = hs.h;
+            const h   = habits.find( x => x.id === hs.h.id );   // by id: a re-read may have swapped it (C9-04)
+            if( ! h ) return;
             const was = { archived: h.archived, paused: ( h.paused || [] ).slice() };
             if( h.archived )
             {

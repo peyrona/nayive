@@ -336,13 +336,26 @@
         return pre;
     }
 
-    // CLEANING. The message is parsed in an inert document (DOMParser loads
-    // nothing) and every url in it - attributes, inline styles, <style>
+    // CLEANING. The message goes through DOMPurify (lib/, loaded by the page:
+    // made for what a clean-and-write-out-again misses, as the frame reads
+    // the result again with scripts on), this file's own instance - its
+    // hooks are not compose.js's. Out goes the server's list of what runs,
+    // embeds or submits things (FORBID: mail_mime.go reMailDangerBlock and
+    // reMailDangerTag), and every url - attributes, inline styles, <style>
     // sheets - that is not http(s) to ANOTHER site, data:image, mailto/tel/#,
-    // or this message's own attachments, is dropped. Relative urls go too: a
-    // mail has no base of its own, so they could only ever point here. (The
-    // frame has no cookie anyway; this keeps it from even asking.)
+    // or this message's own attachments. Relative urls go too: a mail has no
+    // base of its own, so they could only ever point here. (The frame has no
+    // cookie anyway; this keeps it from even asking.) A page whose DOMPurify
+    // did not load does the same by hand, in an inert document.
     function attPrefix( acct ) { return location.origin + "/api/mail/" + encodeURIComponent( acct ) + "/att/"; }
+
+    var FORBID = [ "script", "iframe", "object", "embed", "applet", "frameset", "frame", "form", "input", "button", "textarea",
+                   "select", "option", "noscript", "template", "svg", "math", "base", "meta", "link" ];
+    var URL_ATTR = /^(src|href|background|poster|action|formaction|lowsrc|dynsrc|longdesc|data|xlink:href|cite|ping)$/;
+    // Old mail's look, which DOMPurify drops by default (none holds a url).
+    var KEEP_ATTR = [ "link", "vlink", "alink", "text", "leftmargin", "topmargin", "marginwidth", "marginheight",
+                      "bordercolor", "rules", "hspace", "vspace" ];
+    var purifier = null;
 
     function cleanMessage( html, acct )
     {
@@ -356,29 +369,49 @@
             if( abs.href.indexOf( att ) === 0 ) return true;
             return ( abs.protocol === "https:" || abs.protocol === "http:" ) && abs.origin !== location.origin;
         }
+        // No "<" is left in a sheet: it is written out raw, so nothing in it
+        // can close its <style> when the frame reads it again. ("<!--" and
+        // "-->" mean nothing in CSS: old mail wraps its sheets in them.)
         function css( text )
         {
             return String( text ).replace( /@import[^;]*;?/gi, "" )
-                .replace( /url\(\s*(['"]?)(.*?)\1\s*\)/gi, function ( m, q, u ) { return ok( u ) ? m : "none"; } );
+                .replace( /url\(\s*(['"]?)(.*?)\1\s*\)/gi, function ( m, q, u ) { return ok( u ) ? m : "none"; } )
+                .replace( /<!--|-->/g, "" ).replace( /</g, "\\3c " );
         }
+        // An attribute's value as it may stay, or null: it goes.
+        function attr( n, v )
+        {
+            if( n.indexOf( "on" ) === 0 ) return null;
+            if( n === "style" ) return css( v );
+            if( n === "srcset" ) return v.split( "," ).every( function ( c ) { return ok( c.trim().split( /\s+/ )[ 0 ] ); } ) ? v : null;
+            if( URL_ATTR.test( n ) && ! ok( v ) ) return null;
+            return v;
+        }
+
+        if( window.DOMPurify && DOMPurify.isSupported )
+        {
+            purifier = purifier || DOMPurify( window );
+            purifier.removeAllHooks();
+            purifier.addHook( "uponSanitizeElement", function ( el, d ) { if( d.tagName === "style" ) el.textContent = css( el.textContent ); } );
+            purifier.addHook( "uponSanitizeAttribute", function ( el, d )
+            {
+                var v = attr( d.attrName, d.attrValue );
+                if( v === null ) d.keepAttr = false;
+                else d.attrValue = v;
+            } );
+            return new DOMParser().parseFromString( purifier.sanitize( html, { WHOLE_DOCUMENT: true, FORBID_TAGS: FORBID, ADD_ATTR: KEEP_ATTR } ), "text/html" );
+        }
+
         var doc = new DOMParser().parseFromString( html, "text/html" );
-        doc.querySelectorAll( "script,iframe,frame,object,embed,base,link,meta,form" ).forEach( function ( el ) { el.remove(); } );
+        doc.querySelectorAll( FORBID.join( "," ) ).forEach( function ( el ) { el.remove(); } );
         doc.querySelectorAll( "style" ).forEach( function ( el ) { el.textContent = css( el.textContent ); } );
         doc.querySelectorAll( "*" ).forEach( function ( el )
         {
             [].slice.call( el.attributes ).forEach( function ( a )
             {
-                var n = a.name.toLowerCase();
-                if( n.indexOf( "on" ) === 0 ) el.removeAttribute( a.name );
-                else if( n === "style" ) el.setAttribute( "style", css( a.value ) );
-                else if( n === "srcset" )
-                {
-                    var all = a.value.split( "," ).every( function ( c ) { return ok( c.trim().split( /\s+/ )[ 0 ] ); } );
-                    if( ! all ) el.removeAttribute( a.name );
-                }
-                else if( /^(src|href|background|poster|action|formaction|lowsrc|dynsrc|longdesc|data|xlink:href|cite|ping)$/.test( n ) &&
-                         ! ok( a.value ) )
-                    el.removeAttribute( a.name );
+                var v = attr( a.name.toLowerCase(), a.value );
+                if( v === null ) el.removeAttribute( a.name );
+                else if( v !== a.value ) el.setAttribute( a.name, v );
             } );
         } );
         return doc;
@@ -484,7 +517,7 @@
             'parent.postMessage({nayiveMail:id,h:Math.max(d.scrollHeight,b?b.scrollHeight:0)},"*");}' +
             'addEventListener("load",h);' +
             'if(window.ResizeObserver)new ResizeObserver(h).observe(document.documentElement);' +
-            'document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a)return;' +
+            'document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href],area[href]");if(!a)return;' +
             'var raw=a.getAttribute("href")||"";' +
             'if(raw.charAt(0)==="#"){e.preventDefault();var t=raw.length>1&&(document.getElementById(raw.slice(1))||document.getElementsByName(raw.slice(1))[0]);if(t)t.scrollIntoView();return;}' +
             'if(!/^(https?:|mailto:|tel:)/i.test(a.href)){e.preventDefault();return;}' +

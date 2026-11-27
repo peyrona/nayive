@@ -7,8 +7,10 @@
 //   await c.open( "/nayive/st.html" )
 //   in the page:  SM (merging, list of {id}), SC (conflicts), SP (plain);
 //                 M = the "app model"; LOG = every PUT with its checks;
-//                 EV = merged / conflict / saved events; offline( true|false );
-//                 hold( "PUT", "a.txt" ) ... release(); netDown = true;
+//                 EV = merged / conflict / saved events;
+//                 offline( true|false ) = this tab's network really cut / back
+//                   (the browser's own "offline" / "online" events too);
+//                 hold( "PUT", "a.txt" ) ... release(); netDown = true (only /api/files fails);
 //                 idb( store[, key] ), idbPut( store, record )
 import fs from "node:fs";
 
@@ -25,6 +27,7 @@ window.M   = {};
     window.hold = function ( method, part ) { window.holds[ method ] = part; };
     window.release = function () { var w = waiting; waiting = []; window.holds = {}; w.forEach( function ( f ) { f(); } ); };
     window.fetch = async function ( u, o ) {
+        if( window.netWait ) await window.netWait;      // offline(): no request leaves before the network is as asked
         var m = ( o && o.method ) || "GET", url = String( u && u.url || u );
         if( window.netDown && url.indexOf( "/api/files" ) !== -1 ) throw new TypeError( "Failed to fetch" );
         var h = window.holds[ m ];
@@ -38,11 +41,29 @@ window.M   = {};
         return r;
     };
 } )();
-window.offline = function ( on ) {
-    if( on ) Object.defineProperty( navigator, "onLine", { get: function () { return false; }, configurable: true } );
-    else delete navigator.onLine;
-    return true;
-};
+// THIS tab's network cut (true) or given back (false) for real, through
+// DevTools (lib.mjs, __dsNet): every request fails as on a train, and the
+// browser itself fires "offline" / "online" - so the stores' own "online"
+// handler sends what waits, as it does for a person. The cut lasts until
+// offline( false ), across a reload too (that page cannot load meanwhile).
+// The cut lands a moment later, so meanwhile navigator.onLine already says
+// the new state and this page's fetch waits for it. Gives a promise (true).
+( function () {
+    var waiting = [];
+    window.netWait = null;
+    window.__netDone = function () {
+        var r = waiting.shift();
+        if( ! waiting.length ) { window.netWait = null; delete navigator.onLine; }   // the browser's own answer holds now
+        if( r ) r( true );
+    };
+    window.offline = function ( on ) {
+        if( typeof window.__dsNet !== "function" ) throw new Error( "offline(): this tab was not opened by lib.mjs (no __dsNet)" );
+        Object.defineProperty( navigator, "onLine", { get: function () { return ! on; }, configurable: true } );
+        window.netWait = new Promise( function ( r ) { waiting.push( r ); } );
+        window.__dsNet( on ? "off" : "on" );
+        return window.netWait;
+    };
+} )();
 window.idb = function ( store, key ) {
     return new Promise( function ( res ) {
         var q = indexedDB.open( "nube-store" );

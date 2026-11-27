@@ -108,6 +108,15 @@ final class Prefs {
 
     static void setLastNote(Context c, long id) { sp(c).edit().putLong("lastNote", id).apply(); }
 
+    /**
+     * The newest SOS note rung here (LinkService.showNotes). One above a note
+     * that could not show is not acked yet: this keeps it from ringing again
+     * after a restart (N1-04).
+     */
+    static long lastSosNote(Context c) { return sp(c).getLong("lastSosNote", 0); }
+
+    static void setLastSosNote(Context c, long id) { sp(c).edit().putLong("lastSosNote", id).apply(); }
+
     /** The alarm volume before a find or SOS turned it up; -1 = nothing to put back (Ringer). */
     static int alarmVolume(Context c) { return sp(c).getInt("alarmVolume", -1); }
 

@@ -32,6 +32,7 @@ let editorPath  = '';      // the file being edited - the copy, after "Save a co
 let editorDirty = false;   // an image edit not yet on disk
 let savedOnce   = false;   // after a save the undo stack still holds what was saved
 let commentBase = '';      // the photo note as last loaded / saved
+let noteUnread  = '';      // the picture whose note is not read (not yet, or it failed): the box never showed it
 let saving      = false;   // a write in flight: no second one, no leaving
 let closing     = false;   // leaving was already asked about
 const keptOnce  = new Set();   // paths whose original is safe this session: binned by a first ✓, or written here
@@ -63,12 +64,20 @@ function setMsg( text ) { $( 'editorMsg' ).textContent = text; }
 function commentValue() { return $( 'editorComment' ).value.trim(); }
 function isDirty() { return editorDirty || commentValue() !== commentBase; }
 
+// The box is read-only until the note is in: nothing typed is lost under it.
+// Until then (and for good if the read fails) a ✓ leaves the note alone.
 async function loadNote( path )
 {
+    const box = $( 'editorComment' );
+    box.readOnly = true;
+    noteUnread = path;
     let map;
-    try { map = await NayiveMedia.readComments(); } catch( _ ) { return; }
-    $( 'editorComment' ).value = map[ path ] || '';
+    try { map = await NayiveMedia.readComments(); }
+    catch( _ ) { box.readOnly = false; return; }
+    box.value = map[ path ] || '';
     commentBase = commentValue();
+    if( noteUnread === path ) noteUnread = '';
+    box.readOnly = false;
 }
 
 // `copy`: `path` holds a NEW file ("Save a copy"). A note found there is not
@@ -78,9 +87,15 @@ async function loadNote( path )
 // was parked and saved so, false when saved with none parked, null when the
 // note could NOT be saved. Version-checked (updateComments): a note saved
 // elsewhere meanwhile is kept, this change made again over it.
+//
+// A picture whose note could not be read on opening (noteUnread): that note
+// was never shown, so an empty box leaves it as it is, and a text goes over
+// it only once the user said so (saveTo asks first). A copy parks it instead
+// (above), so the Undo brings it back.
 async function saveNote( path, copy )
 {
     const text = commentValue();
+    if( path === noteUnread && ! copy && ! text ) return false;
     let parked = false;
     try
     {
@@ -90,6 +105,7 @@ async function saveNote( path, copy )
             if( text ) map[ path ] = text; else delete map[ path ];
         } );
         commentBase = text;
+        if( path === noteUnread ) noteUnread = '';   // the note there now is the box's
     }
     catch( _ ) { return null; }
     return parked;
@@ -215,10 +231,19 @@ async function saveTo( dest, replaced )
 {
     if( ! imageEditor || saving ) return false;
 
+    // The picture's own note was never read (saveNote): the text in the box
+    // goes over it only if the user says so. No: the picture is still saved,
+    // the note left as it is, and the text stays here, unsaved.
+    const noteToo = dest !== noteUnread || dest !== editorPath || ! commentValue() || await Ayni.confirm( {
+        title:   T( 'photos.commentsFailed' ),
+        body:    T( 'image.noteUnread' ),
+        confirm: T( 'drive.replace' ), danger: true } );
+
     // Only the note changed: the picture on disk is already right, and
     // encoding it again would only lose quality.
     if( ! editorDirty && dest === editorPath )
     {
+        if( ! noteToo ) return false;          // nothing else to save
         // The note IS the save here: one that failed must not say "Saved".
         if( await saveNote( dest ) === null ) { Ayni.toast( 'err', T( 'photos.commentSaveFailed' ) ); return false; }
         Ayni.toast( 'ok', T( 'drive.imageSaved' ) );
@@ -285,7 +310,7 @@ async function saveTo( dest, replaced )
         showName( dest );
 
         // A note that failed here is not fatal: the picture itself was saved.
-        if( await saveNote( dest, copy ) && replaced ) replaced.parked = true;   // its Undo takes it back
+        if( noteToo && await saveNote( dest, copy ) && replaced ) replaced.parked = true;   // its Undo takes it back
 
         const back = replaced || kept;
         if( back ) Ayni.toast( 'ok', T( 'drive.imageSaved' ), { undo: function() { undoSaveCopy( dest, back ); } } );

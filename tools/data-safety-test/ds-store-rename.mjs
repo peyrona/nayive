@@ -36,7 +36,9 @@ section( "L3 · AN ADMIN RENAME: THE SAVES WAITING HERE BECOME THE NEW NAME'S" )
     const F = "data/t/l3.json";
     await A.open( "/nayive/st.html" );
     ok( await A.evaluate( "AyniStore.me" ) === "user:ana", "the page is ana's" );
-    const q = JSON.parse( await A.evaluate( `( offline( true ), J( SM.write( '${F}', JSON.stringify( [ { id: 'queued-as-ana' } ] ) ) ) )` ) );
+    // netDown (only /api/files fails), not offline(): ana2 signs in from this
+    // tab below, and a tab really offline could not (store-lib.mjs).
+    const q = JSON.parse( await A.evaluate( `( netDown = true, J( SM.write( '${F}', JSON.stringify( [ { id: 'queued-as-ana' } ] ) ) ) )` ) );
     ok( q.offline, "ana's save waits here (offline)", q );
     await A.evaluate( DRAFT( "text:old-tab", "user:ana" ) );
     ok( ( await A.evaluate( `idb( 'outbox', '${F}' )` ) ).who === "user:ana", "it is tagged user:ana" );

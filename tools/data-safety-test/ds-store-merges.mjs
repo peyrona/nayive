@@ -79,9 +79,12 @@ section( "A2 · a page with NO BroadcastChannel: its save merged by another tab,
     await W( N, F, [ { id: "a" }, { id: "N1" } ] );
     await W( B, F, [ { id: "a" }, { id: "B1" } ] );
     await seed( phone, F, JSON.stringify( [ { id: "a" }, { id: "P" } ] ) );
-    await N.evaluate( "offline( false )" ); await B.evaluate( "offline( false )" );
+    // B sends while N is still offline: back first, N's own "online" would
+    // merge its save itself - the case here is ANOTHER tab merging it.
+    await B.evaluate( "offline( false )" );
     await B.evaluate( "SM.flush().then( () => true )" );
     ok( await untilNode( () => { const g = ids( F ); return g.includes( "N1" ) && g.includes( "B1" ) && g.includes( "P" ); } ), "all three up", disk( F ) );
+    await N.evaluate( "offline( false )" );
     const w = await W( N, F, [ { id: "a" }, { id: "N1" }, { id: "N2" } ] );
     await untilNode( () => ids( F ).includes( "N2" ) );
     ok( ids( F ).includes( "B1" ) && ids( F ).includes( "P" ) && ids( F ).includes( "N2" ), "N's next save (no broadcasts heard) keeps B1 and P", { w, disk: disk( F ) } );
@@ -101,9 +104,12 @@ section( "A2 · three tabs: A waits, B reads+adds, C reads+adds, phone saves, C 
     const rc = JSON.parse( await R( C, F ) ).map( x => x.id ).join();
     await W( C, F, JSON.parse( await R( C, F ) ).concat( [ { id: "C1" } ] ) );
     console.log( "  B read:", rb, " C read:", rc );
-    for( const c of [ A, B, C ] ) await c.evaluate( "offline( false )" );
+    // C sends while A and B are still offline (each one's own "online" would
+    // send it otherwise); they come back once it is up.
+    await C.evaluate( "offline( false )" );
     await C.evaluate( "SM.flush().then( () => true )" );
     ok( await untilNode( () => [ "A1", "B1", "C1", "P" ].every( x => ids( F ).includes( x ) ) ), "C sends all, merged with the phone's", disk( F ) );
+    for( const c of [ A, B ] ) await c.evaluate( "offline( false )" );
     // A deletes the original "o" and adds A2, from its old model [a,o,A1]
     const wa = await W( A, F, [ { id: "a" }, { id: "A1" }, { id: "A2" } ] );
     await untilNode( () => ids( F ).includes( "A2" ) );
@@ -143,14 +149,16 @@ section( "K2 · beforeunload after direct saves went up, and after a direct save
     const F = "files/bu.txt";
     await seed( phone, F, "v0\n" );
     for( const c of [ A, B ] ) await c.evaluate( `SC.read( '${F}' ).then( () => true )` );
-    await B.evaluate( `( offline( true ), SC.write( '${F}', 'v0\\nB\\n' ).then( () => offline( false ) ) )` );
+    // Tab B stays offline to the end: its saves must wait (back online, its
+    // own "online" would send them).
+    await B.evaluate( `( offline( true ), SC.write( '${F}', 'v0\\nB\\n' ).then( () => true ) )` );
     const r1 = await A.evaluate( `J( SC.write( '${F}', 'v0\\nA1\\n' ) )` );
     const r2 = await A.evaluate( `J( SC.write( '${F}', 'v0\\nA1\\nA2\\n' ) )` );
     const bu = () => A.evaluate( "( () => { const ev = new Event( 'beforeunload', { cancelable: true } ); window.dispatchEvent( ev ); return ev.defaultPrevented; } )()" );
     ok( ! await bu(), "A's direct saves went up: closing asks nothing", { r1, r2, disk: disk( F ) } );
     // B's waiting save now 412s; then A edits on top of the phone's change, directly again
     await seed( phone, F, "phone\n" );
-    await B.evaluate( `( offline( true ), SC.write( '${F}', 'v0\\nB\\nB2\\n' ).then( () => offline( false ) ) )` );
+    await B.evaluate( `SC.write( '${F}', 'v0\\nB\\nB2\\n' ).then( () => true )` );
     const r3 = await A.evaluate( `J( SC.write( '${F}', 'v0\\nA1\\nA2\\nA3\\n' ) )` );
     console.log( "  r3:", r3, " A state:", await A.evaluate( "SC.state" ) );
     ok( await bu(), "A's direct save refused (only in A): closing asks", r3 );

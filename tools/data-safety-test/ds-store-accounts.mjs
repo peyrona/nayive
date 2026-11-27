@@ -71,7 +71,9 @@ section( "L4 · TWO ACCOUNTS ON ONE BROWSER" );
     await A.open( "/nayive/st.html" );
     ok( await A.evaluate( "AyniStore.me" ) === "user:ana", "the page is ana's", await A.evaluate( "AyniStore.me" ) );
     await A.evaluate( `SM.read( '${F}' ).then( r => { M.l4 = JSON.parse( r.body ); return true; } )` );
-    const qa = JSON.parse( await A.evaluate( `( offline( true ), M.l4.push( { id: 'ana-unsent' } ), J( SM.write( '${F}', JSON.stringify( M.l4 ) ) ) )` ) );
+    // netDown (only /api/files fails), not offline(): beto signs in from this
+    // tab below, and a tab really offline could not (store-lib.mjs).
+    const qa = JSON.parse( await A.evaluate( `( netDown = true, M.l4.push( { id: 'ana-unsent' } ), J( SM.write( '${F}', JSON.stringify( M.l4 ) ) ) )` ) );
     ok( qa.offline, "ana's save waits here", qa );
     const anaEntry = await A.evaluate( `idb( 'outbox', '${F}' )` );
     const anaDoc   = await A.evaluate( `idb( 'docs', '${F}' )` );

@@ -646,6 +646,13 @@
 
             document.getElementById( 'planClearBtn' ).addEventListener( 'click', function() { savePlanSheet( true ); } );
             document.getElementById( 'planSaveBtn'  ).addEventListener( 'click', function() { savePlanSheet( false ); } );
+            // Closed any way (✕, Esc, Save): no longer busy (editBusy), and a merge
+            // that came in meanwhile is drawn now.
+            document.getElementById( 'planSheetBackdrop' ).addEventListener( 'close', function()
+            {
+                planSheet = null;
+                if( ! editBusy() ) render();
+            } );
             // The store's state machine drives the header plug for every read and write.
             store.onState( Ayni.plug.listener() );
 
@@ -684,12 +691,13 @@
             } );
         });
 
-        // A row is being typed or dragged: no re-read, no redraw now.
+        // A row is being typed or dragged, or the plan sheet is open: no re-read,
+        // no redraw now.
         function editBusy()
         {
             const typing = adding && document.getElementById( 'newTaskInput' ).value.trim() !== '';
             // dragCtx: a re-render mid-drag leaves the ghost behind and loses the drop.
-            return editingId !== null || editingSubtask !== null || typing || dragCtx !== null;
+            return editingId !== null || editingSubtask !== null || typing || dragCtx !== null || planSheet !== null;
         }
 
         //------------------------------------------------------------------------//
@@ -2485,11 +2493,22 @@
             });
             if( choices.length ) { list.appendChild( box ); Ayni.init( box ); }
 
+            planSheet.was = planShown();
             document.getElementById( 'planSheetBackdrop' ).showModal();
         }
 
-        // Writes the whole sheet at once: whatever it says is what the sub-task has.
-        // `clearPlan` is the red bin - it keeps the text (a typo fixed on the way out
+        // What the sheet shows: Save writes only what differs from it, so a
+        // field left as it opened keeps what a merge brought in meanwhile (C9-01).
+        function planShown()
+        {
+            return { text:  document.getElementById( 'planTextInput' ).value.trim(),
+                     days:  document.getElementById( 'planDaysInput' ).value,
+                     after: [].slice.call( document.querySelectorAll( '#planAfterList [role="option"][aria-selected="true"]' ) )
+                                  .map( function( row ) { return Number( row.dataset.id ); } ) };
+        }
+
+        // Writes what the sheet changed, all at once (a field left as it opened
+        // keeps the sub-task's value, see planShown). `clearPlan` is the red bin - it keeps the text (a typo fixed on the way out
         // is still a fix) and drops the duration and the order, which is the same
         // state as a sub-task that never had either.
         function savePlanSheet( clearPlan )
@@ -2511,22 +2530,30 @@
 
             // An empty box keeps the name it had: this is not the place a sub-task
             // can be erased, and commitEditSubtask() treats a blanked name the same.
-            const sText = document.getElementById( 'planTextInput' ).value.trim();
+            // A field left as the sheet opened is not written (planShown); the
+            // bin always takes the duration and the order.
+            const was   = planSheet.was;
+            const shown = planShown();
+            const sText = shown.text;
 
-            if( sText )
+            if( sText && sText !== was.text )
                 sub.text = sText;
 
-            const n = clearPlan ? 0 : Math.round( Number( document.getElementById( 'planDaysInput' ).value ) );
+            if( clearPlan || shown.days !== was.days )
+            {
+                const n = clearPlan ? 0 : Math.round( Number( shown.days ) );
 
-            if( n > 0 ) sub.days = Math.min( n, DAYS_MAX );
-            else        delete sub.days;
+                if( n > 0 ) sub.days = Math.min( n, DAYS_MAX );
+                else        delete sub.days;
+            }
 
-            const after = clearPlan ? []
-                            : [].slice.call( document.querySelectorAll( '#planAfterList [role="option"][aria-selected="true"]' ) )
-                                  .map( function( row ) { return Number( row.dataset.id ); } );
+            if( clearPlan || shown.after.join() !== was.after.join() )
+            {
+                const after = clearPlan ? [] : shown.after;
 
-            if( after.length ) sub.after = after;
-            else               delete sub.after;
+                if( after.length ) sub.after = after;
+                else               delete sub.after;
+            }
 
             closePlanSheet();
             render();

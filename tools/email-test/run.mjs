@@ -435,6 +435,57 @@ try
     await c.evaluate( "document.getElementById('backBtn').click(); true" );
 
     // -----------------------------------------------------------------------
+    // C7-01 / C7-02 (audit 2026-11-27): what the server's cleaner could let
+    // through. The message's html is swapped in the page (NayiveMail.api), so
+    // it never went through mail_mime.go: read.js's own cleaning is all there
+    // is. Nothing of it reaches the frame, and an image map's <area> opens a
+    // new tab, as a link does - the frame itself never leaves about:srcdoc.
+    console.log( "READING: what the server's cleaner missed" );
+    await c.send( "Page.bringToFront" );        // the link's new tab came in front of it: a page behind draws no frame
+    const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    // (the map first: what follows the <math> is inside it, and goes with it)
+    const EVIL = `<p>Evil</p><p><img id="mapimg" usemap="#m" width="200" height="60" src="data:image/png;base64,${DOT}"></p>` +
+        `<map name="m"><area href="https://example.org/area" shape="rect" coords="0,0,200,60"></map>` +
+        `<meta http-equiv="refresh" content="3;url=${BASE}/e2e/hit/refresh">` +
+        `<style>p{color:red}<@import x;/style><img src=x onerror=1></style>` +
+        `<svg><style><img src=x onerror="parent.postMessage('pwned','*')"></style></svg>` +
+        `<noscript><p title="</noscript><img src=x onerror=1>"></noscript><template><img src=x onerror=1></template>` +
+        `<math><mtext><table><mglyph><style><img src=x onerror=1></style></mglyph></table></mtext></math>`;
+    await c.evaluate( `( () => { const api = NayiveMail.api; window.__mailApi = api;
+        NayiveMail.api = async function ( method, p ) { const r = await api.apply( this, arguments );
+            if( method === 'GET' && /\\/msg\\//.test( p ) && r && r.html ) r.html = ${ JSON.stringify( EVIL ) }; return r; }; return true; } )()` );
+    await c.evaluate( OPEN( "Pictures" ) + "; true" );
+    ok( await waitFor( c, "/mapimg/.test( ( document.querySelector('#readBody iframe') || {} ).srcdoc || '' )" ), "C7-01: the swapped message opens in its frame" );
+    // read as a document, as the frame reads it (a "<" left in a sheet is CSS text, \3c)
+    const leftIn = await c.evaluate( `( () => { const d = new DOMParser().parseFromString( document.querySelector('#readBody iframe').srcdoc, 'text/html' );
+        const tags = [ ...d.querySelectorAll( 'svg, math, noscript, template, meta[http-equiv="refresh" i]' ) ].map( e => e.localName );
+        const on = [ ...d.querySelectorAll( '*' ) ].filter( e => [ ...e.attributes ].some( a => /^on/i.test( a.name ) ) ).map( e => e.localName + '[on…]' );
+        return tags.concat( on, d.querySelectorAll( 'script' ).length === 1 ? [] : [ d.querySelectorAll( 'script' ).length + ' scripts' ] ); } )()` );
+    ok( leftIn.length === 0, "C7-01: no svg, math, noscript, template, handler, refresh or other script reaches the frame", leftIn );
+    ok( await waitFor( c, "parseInt( document.querySelector('#readBody iframe').style.height ) > 60", 5000 ), "C7-01: the frame still sizes itself (its script runs)" );
+    let mapAt = null;
+    const evilFrame = ( await ( await fetch( `http://127.0.0.1:${c.port}/json` ) ).json() ).find( t => t.url === "about:srcdoc" );
+    // near its top: the frame's img{height:auto} draws the 1×1 picture square, and the area is its top 60 px
+    const MAP_AT = "( () => { const r = document.getElementById('mapimg').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 20 }; } )()";
+    if( evilFrame ) mapAt = await ( await attach( evilFrame.webSocketDebuggerUrl ) ).evaluate( MAP_AT );
+    else mapAt = await c.evaluate( "( () => { const d = document.querySelector('#readBody iframe').contentDocument; return d ? " + MAP_AT.replace( "document.", "d." ) + " : null; } )()" );
+    if( mapAt )
+    {
+        const off = await c.evaluate( "( () => { const r = document.querySelector('#readBody iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; } )()" );
+        const x = off.x + mapAt.x, y = off.y + mapAt.y;
+        await c.send( "Input.dispatchMouseEvent", { type: "mouseMoved", x, y } );
+        await c.send( "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 } );
+        await c.send( "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 } );
+        await sleep( 3500 );          // past the refresh's 3 s too
+    }
+    const after = await ( await fetch( `http://127.0.0.1:${c.port}/json` ) ).json();
+    ok( !! mapAt && after.some( t => t.type === "page" && /example\.org\/area/.test( t.url ) ), "C7-02: the image map's <area> opens in a new tab", { mapAt, urls: after.map( t => t.type + " " + t.url ) } );
+    ok( ! after.some( t => t.type !== "page" && /example\.org\/area|e2e\/hit\/refresh/.test( t.url ) ), "C7-02: …and the frame itself stays on the message",
+        after.map( t => t.type + " " + t.url ) );
+    ok( ! ( await get( "/e2e/hits" ) || [] ).some( h => /refresh/.test( h.path ) ), "C7-01: no refresh took the frame anywhere" );
+    await c.evaluate( "NayiveMail.api = window.__mailApi; document.getElementById('backBtn').click(); true" );
+
+    // -----------------------------------------------------------------------
     console.log( "READING: files" );
     await c.evaluate( OPEN( "With a file" ) + "; true" );
     ok( await waitFor( c, "document.querySelector('#readParts .mail-part')" ), "the file shows" );

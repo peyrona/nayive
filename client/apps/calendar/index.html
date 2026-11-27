@@ -2167,6 +2167,7 @@
             sheetStart  = sheetStartDt();
             sheetRepeat = repeatSignature();
             sheetDates  = datesSignature();
+            sheetShown  = shownSignature();
             openSheet();
         }
 
@@ -2206,6 +2207,7 @@
         let sheetStart  = null;   // luxon, wall clock as naive UTC (no DST jumps)
         let sheetRepeat = '';     // repeatSignature() when the sheet opened
         let sheetDates  = '';     // datesSignature() when the sheet opened
+        let sheetShown  = null;   // shownSignature() when an event's sheet opened
 
         // The date + time fields as one string: equal at open and at save means the
         // user did not touch them, and they are not checked (an imported event may
@@ -2215,6 +2217,18 @@
             return [ document.getElementById( 'fAllDay' ).checked,
                      document.getElementById( 'fStartDate' ).value, document.getElementById( 'fStartTime' ).value,
                      document.getElementById( 'fEndDate' ).value,   document.getElementById( 'fEndTime' ).value ].join( '|' );
+        }
+
+        // What an event's sheet showed when it opened. A merge or a re-read can
+        // change the event under the open sheet; ✓ writes only the fields that
+        // differ from this, so one left as it was keeps the other device's value
+        // (C9-01). `when` is one block, as in the merge (ical.js): all-day, zone,
+        // start and end go together.
+        function shownSignature()
+        {
+            return { title: document.getElementById( 'fTitle' ).value.trim(),
+                     notes: document.getElementById( 'fNotes' ).value.trim(),
+                     when:  datesSignature() + '|' + pick( 'fFloating' ).value + '|' + pick( 'fTzid' ).value.trim() };
         }
 
         function sheetStartDt()
@@ -2344,18 +2358,26 @@
 
             // A field left as it was keeps its exact text (an imported note that ends
             // in a newline is not an edit): only edited fields are rewritten in the file.
-            const keep = ( typed, old ) => typed === String( old || '' ).trim() ? old : typed;
+            // Left as the sheet showed it: not written at all, the event keeps what
+            // a merge meanwhile brought in (C9-01). A new event takes every field.
+            const keep  = ( typed, old ) => typed === String( old || '' ).trim() ? old : typed;
+            const shown = editingKey ? sheetShown : null;
+            const now   = shownSignature();
 
-            def.title    = keep( title, def.title );
-            def.notes    = keep( document.getElementById( 'fNotes' ).value.trim(), def.notes );
-            def.allDay   = allDay;
-            def.floating = floating;
-            def.tzid     = floating ? VIEWER_TZ : (typedTzid || VIEWER_TZ);
+            if( ! shown || now.title !== shown.title ) def.title = keep( title, def.title );
+            if( ! shown || now.notes !== shown.notes ) def.notes = keep( now.notes, def.notes );
 
-            def.start = { date: document.getElementById( 'fStartDate' ).value,
-                          time: def.allDay ? null : document.getElementById( 'fStartTime' ).value };
-            def.end   = { date: document.getElementById( 'fEndDate' ).value,
-                          time: def.allDay ? null : document.getElementById( 'fEndTime' ).value };
+            if( ! shown || now.when !== shown.when )
+            {
+                def.allDay   = allDay;
+                def.floating = floating;
+                def.tzid     = floating ? VIEWER_TZ : (typedTzid || VIEWER_TZ);
+
+                def.start = { date: document.getElementById( 'fStartDate' ).value,
+                              time: def.allDay ? null : document.getElementById( 'fStartTime' ).value };
+                def.end   = { date: document.getElementById( 'fEndDate' ).value,
+                              time: def.allDay ? null : document.getElementById( 'fEndTime' ).value };
+            }
 
             const freq = pick( 'fRepeat' ).value;
 

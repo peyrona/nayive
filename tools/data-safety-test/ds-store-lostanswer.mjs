@@ -54,7 +54,9 @@ section( "THE WINDOW CLOSED MID-SAVE: THE NEXT OPEN SENDS IT AGAIN" );
     await seed( phone, F, "c0\nedited\n" );       // ...where its first try had already landed
     await A.evaluate( "offline( false )" );
     await A.evaluate( "SC.flush().then( () => true )" );
-    ok( await A.evaluate( `idb( 'outbox', '${F}' ).then( e => e === null )` ), "sent again: found there, so saved - out of the outbox",
+    // Waited for: the browser's "online" started a flush already, and a
+    // flush asked meanwhile answers at once (ayni-store.js flushAll).
+    ok( await A.until( `idb( 'outbox', '${F}' ).then( e => e === null )` ), "sent again: found there, so saved - out of the outbox",
         await A.evaluate( `idb( 'outbox', '${F}' )` ) );
     ok( disk( F ) === "c0\nedited\n" && ! await A.evaluate( "EV.some( e => e.conflict )" ), "no conflict, the file unchanged",
         { disk: disk( F ), ev: await A.evaluate( "EV" ) } );

@@ -21,7 +21,7 @@ import { browser as chromium, attach } from "../cdp.mjs";
 
 const HERE = path.dirname( new URL( import.meta.url ).pathname );
 export const REPO = path.resolve( HERE, "../.." );
-const GO = process.env.GO || ( fs.existsSync( os.homedir() + "/sdk/go1.27.1/bin/go" ) ? os.homedir() + "/sdk/go1.27.1/bin/go" : "go" );
+export const GO = process.env.GO || ( fs.existsSync( os.homedir() + "/sdk/go1.27.1/bin/go" ) ? os.homedir() + "/sdk/go1.27.1/bin/go" : "go" );
 
 export const sleep = ms => new Promise( r => setTimeout( r, ms ) );
 
@@ -186,6 +186,20 @@ export async function browser( s, { user, password, mouse = false, lang = "en", 
         await c.send( "Network.setBypassServiceWorker", { bypass: true } );
         await c.send( "Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 700 } );
         await c.send( "Page.addScriptToEvaluateOnNewDocument", { source: `try{ ${QUIET( lang )} }catch(e){}` } );
+        // A page's offline( true|false ) (store-lib.mjs) asks for THIS tab's
+        // network to be cut or given back for real: __dsNet( "off"|"on" ).
+        // One at a time, in order; the page hears __netDone() once it holds.
+        await c.send( "Runtime.addBinding", { name: "__dsNet" } );
+        let netChain = Promise.resolve();
+        c.on( "Runtime.bindingCalled", p =>
+        {
+            if( p.name !== "__dsNet" ) return;
+            netChain = netChain.then( async () =>
+            {
+                await c.send( "Network.emulateNetworkConditions", { offline: p.payload === "off", latency: 0, downloadThroughput: -1, uploadThroughput: -1 } );
+                await c.send( "Runtime.evaluate", { expression: "window.__netDone && window.__netDone()", contextId: p.executionContextId } );
+            } ).catch( () => {} );
+        } );
         c.until = ( expr, ms = 15000 ) => until( c, expr, ms );
         c.open  = ( p, want ) => open( c, s.base + p, want || p.split( "?" )[ 0 ] );
         c.front = () => c.send( "Page.bringToFront" );

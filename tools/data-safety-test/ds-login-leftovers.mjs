@@ -52,7 +52,9 @@ section( "D2 · UNSENT WORK IS NEVER WIPED BY THE SIGN-IN PAGE" );
 {
     const A = await browser( s, { user: "ana" } );
     await A.open( "/nayive/st.html" );
-    ok( await A.evaluate( "offline( true ), SC.write( 'files/kept.txt', 'only on this browser\\n' ).then( r => r.offline )" ),
+    // netDown (only /api/files fails), not offline(): this tab signs in again
+    // below, and a tab really offline could not (store-lib.mjs).
+    ok( await A.evaluate( "netDown = true, SC.write( 'files/kept.txt', 'only on this browser\\n' ).then( r => r.offline )" ),
         "ana saves offline: it waits here" );
     await A.evaluate( "localStorage.setItem( 'nayive-shared', '1' ), true" );
     await sessionEnds( A );

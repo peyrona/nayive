@@ -133,8 +133,9 @@ func TestPushThroughTheApp(t *testing.T) {
 // TestPushAppNotSeenLately (S6-02, N1-04): a phone seen lately stands in for
 // its Chrome. One not seen for a while (its app may be dead) keeps its notes
 // AND its Chrome gets web push too; one not seen for appNotesStale, its Chrome
-// alone. A wait with notif=0 (the app cannot show notes): its Chrome alone;
-// a wait without it (older APKs) is as before.
+// alone. A wait with notif=0 (the app cannot show every note): both - and
+// with no Chrome subscribed the app still gets them; a wait without it
+// (older APKs) is as before.
 func TestPushAppNotSeenLately(t *testing.T) {
 	shortHold(t)
 	srv, ts, client := newTestServer(t)
@@ -194,12 +195,48 @@ func TestPushAppNotSeenLately(t *testing.T) {
 	}
 
 	wait("&notif=0")
-	if app, web, _ := targets(); app || !web {
-		t.Fatalf("notif=0: app %v, its Chrome %v - want its Chrome alone", app, web)
+	if app, web, _ := targets(); !app || !web {
+		t.Fatalf("notif=0: app %v, its Chrome %v - want both (the app keeps them until it can show them, its SOS rings)", app, web)
 	}
+	srv.users.RemovePushSub("ana", chromeInPhone)
+	if app, web, _ := targets(); !app || web {
+		t.Fatalf("notif=0, no Chrome subscribed: app %v, its Chrome %v - want the app still (never nothing)", app, web)
+	}
+	srv.users.AddPushSub("ana", chrome.Endpoint, chrome.Keys.P256dh, chrome.Keys.Auth, "fr", "", nil)
 	wait("")
 	if app, web, _ := targets(); !app || web {
 		t.Fatalf("a wait without notif=: app %v, its Chrome %v - want the app alone again", app, web)
+	}
+}
+
+// TestPushAppUnackedNoteHeld (N1-04): the app from 1.5 does not ack a note it
+// could not show. Its next wait, with the version it was given, is held as
+// usual - no answer at once, again and again, with the CPU awake - and the
+// note is still in it when the hold ends.
+func TestPushAppUnackedNoteHeld(t *testing.T) {
+	shortHold(t) // deviceHold = 5 s
+	srv, ts, client := newTestServer(t)
+	base := ts.URL
+	signIn(t, client, base, "ana", "abc")
+	var enrolled struct{ ID string }
+	jsonCall(t, client, "POST", base+"/api/device/enrol", `{"t":"`+phoneToken+`","name":"Pixel"}`, 200, &enrolled)
+	appWait(t, base, "15", "")
+	app := PushSub{Endpoint: appEndpoint + enrolled.ID}
+	if got, _ := deliverPush(srv.push, srv.users, quietLog(), "ana", app, map[string]any{"title": "Hola", "tag": "chat-1"}, 600); got != 201 {
+		t.Fatalf("send = %d", got)
+	}
+	st := appWait(t, base, "15", "")
+	if len(st.Notes) != 1 {
+		t.Fatalf("the note is not in the wait: %+v", st.Notes)
+	}
+
+	start := time.Now()
+	again := appWait(t, base, "15", st.V) // no ack: it could not be shown
+	if took := time.Since(start); took < 4*time.Second {
+		t.Fatalf("a wait with an un-acked note answered after %v, want it held (~5 s)", took)
+	}
+	if again.V != st.V || len(again.Notes) != 1 || again.Notes[0].ID != st.Notes[0].ID {
+		t.Fatalf("after the hold: %+v, want the same note, same version", again)
 	}
 }
 

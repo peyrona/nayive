@@ -6,6 +6,8 @@
 //     …)" still says the old dirName inside: deleting it binned the OTHER trip.
 // H6 (list-apps #22): a merge lands while the stage sheet is open: Save kept
 //     the stale draft, dropped the other device's document and binned its file.
+// C11-02 (audit 2026-11-27): a field the other device REMOVED (photo folder,
+//     track) under the open trip sheet came back on Save.
 // D2 (list-apps #4): two stages' "ticket.pdf" became one file; an upload over
 //     a file already in the folder replaced it.
 import fs from "node:fs";
@@ -127,6 +129,37 @@ section( "H6 · ...AND WHILE THE TRIP SHEET IS OPEN, ITS DOCUMENT LIST TOUCHED" 
     ok( await disk( () => onDisk( s, DIR + "/p1.pdf" ) === null ), "Save: the document removed in the sheet goes (to the bin)" );
     ok( await disk( () => JSON.stringify( json( F ).documents.map( d => d.id ) ) === "[12]" ), "...the phone's document stays in the list", json( F ).documents );
     ok( onDisk( s, DIR + "/ph.pdf" ) === "PHONE-DOC", "...and its file was not binned" );
+}
+
+section( "C11-02 · ...AND THE PHONE CLEARED THE PHOTO FOLDER AND TURNED POSITIONS BACK ON" );
+{
+    const F = "data/trips/chile-2026/trip.json";
+    await seed( F, trip( 6000, "chile-2026", "Chile", { stages: [ stage( 61, "Santiago" ) ], photosDir: "files/Pics/Chile", track: false } ) );
+    await reopen( "/nayive/trips/" );
+    ok( await c.until( "typeof trips !== 'undefined' && trips.some( t => t.id === 6000 )" ), "the trip is listed" );
+    await c.evaluate( "goToDetail( 6000 ); true" );
+
+    await c.send( "Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 } );
+    await c.until( "! navigator.onLine" );
+    await c.evaluate( "toggleStage( 61 ); openEditTrip(); true" );   // a change waits; the trip sheet opens
+    ok( await c.until( "document.getElementById( 'tripSheetBackdrop' ).open" ), "the trip sheet is open, a change waiting offline" );
+
+    // The phone removes both keys: no photo folder, positions on (on = no "track" key).
+    const r = await phone.get( F );
+    const t = JSON.parse( r.text );
+    delete t.photosDir;
+    delete t.track;
+    ok( ( await phone.put( F, JSON.stringify( t, null, 2 ), { "If-Unmodified-Since": r.headers.get( "last-modified" ) } ) ).status === 200, "the phone clears the photo folder and turns positions on" );
+
+    await c.send( "Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 } );
+    ok( await disk( () => { const d = json( F ); return d.stages[ 0 ].enabled === false && ! ( "photosDir" in d ) && ! ( "track" in d ); } ), "the merge landed" );
+
+    await c.evaluate( "tripDraft.endDate = '2026-11-11'; saveTrip()" );   // typed in the sheet
+    ok( await disk( () => json( F ).endDate === "2026-11-11" ), "Save: the sheet's own change is saved" );
+    const d = json( F );
+    ok( ! ( "photosDir" in d ), "...the photo folder the phone cleared stays cleared", d.photosDir );
+    ok( ! ( "track" in d ), "...positions stay on (no track: false)", d.track );
+    ok( d.stages[ 0 ].enabled === false, "...and the change that waited offline is kept" );
 }
 
 //------------------------------------------------------------------------//

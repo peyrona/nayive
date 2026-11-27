@@ -10,12 +10,12 @@
 import
 {
     read, write, createWorkbook, appendSheet, decodeRange, encodeRange, encodeCell,
-    decodeCell, decodeCol, encodeCol, arrayToSheet
+    decodeCell, decodeCol, encodeCol, arrayToSheet, formatNumber
 }
 from './lib/xlsx-format_v2.4.5.js';
 import
 {
-    table, newSheet, newDoc, doc, activeSheet, defaultSheetName, lineStyle, sheetHasLock
+    table, newSheet, newDoc, doc, activeSheet, defaultSheetName, lineStyle, sheetHasLock, shortDate, followMovedLines
 }
 from './grid.js';
 
@@ -100,6 +100,36 @@ function detectLossy( wb )
         /<(?:\w+:)?(?:odd|even|first)(?:Header|Footer)>[^<]/.test( sheetXml )                                ||
         /<(?:\w+:)?(?:rowBreaks|colBreaks)\b[^>]*>\s*<(?:\w+:)?brk\b/.test( sheetXml ) )
         lossy.push( 'calc.lossyPage' );
+
+    // What Excel 2010 and later keep in a sheet's <extLst> (a drop-down list
+    // taken from another sheet, sparklines, slicers, the newer conditional
+    // formats): Calc writes its own sheet without it (see captureRawSheet).
+    // Only those blocks count, and only in the sheets.
+    if( ( sheetXml.match( /<(?:\w+:)?extLst\b[\s\S]*?<\/(?:\w+:)?extLst>/g ) || [] ).some( function( b )
+        {
+            return /<\w+:(?:dataValidations|sparklineGroups|conditionalFormattings|slicerList)\b/.test( b );
+        } ) )
+        lossy.push( 'calc.lossyExt' );
+
+    // An array formula ({=SUM(A1:A3*B1:B3)}, and Excel 365's spilled ones):
+    // the model keeps an ordinary formula on its first cell, and only the
+    // values of the rest of its range.
+    if( /<(?:\w+:)?f\b[^>]*\bt="array"/.test( sheetXml ) ) lossy.push( 'calc.lossyArray' );
+
+    // Grouped rows or columns (LibreOffice writes outlineLevel="0" on every row).
+    if( /<(?:\w+:)?(?:row|col)\b[^>]*\boutlineLevel="[1-7]"/.test( sheetXml ) ) lossy.push( 'calc.lossyOutline' );
+
+    if( /<(?:\w+:)?tabColor\b(?![^>]*\bauto="(?:1|true)")/.test( sheetXml ) ) lossy.push( 'calc.lossyTabColor' );
+
+    // Indented or turned text, on a cell format that a cell, a row or a
+    // column uses (format 0 is every plain cell's): files keep formats
+    // nothing uses, and LibreOffice writes indent="0" on every one.
+    const cellXfs = /<(?:\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec( styles );
+    const xfList  = ( cellXfs && cellXfs[ 1 ].match( /<(?:\w+:)?xf\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?xf>)/g ) ) || [];
+    const used    = new Set( [ 0 ] );
+    for( const m of sheetXml.matchAll( /<(?:\w+:)?(?:c|row)\b[^>]*?\bs="(\d+)"|<(?:\w+:)?col\b[^>]*?\bstyle="(\d+)"/g ) ) used.add( +( m[ 1 ] || m[ 2 ] ) );
+    if( xfList.some( function( x, i ) { return used.has( i ) && /<(?:\w+:)?alignment\b[^>]*\b(?:indent="[1-9]|textRotation="(?!0")\d)/.test( x ); } ) )
+        lossy.push( 'calc.lossyIndent' );
 
     return lossy;
 }
@@ -556,7 +586,8 @@ function applyTint( hex, tint )
 // The parts of styles.xml the library reads only halfway, one entry per cell
 // format (the s= of a cell): a fill given as a theme colour with its tint or
 // as a palette number (the library keeps RGB fills only, so those cells lost
-// their colour), every border side with its own line and colour (the
+// their colour), a font's colour given the same way, every border side with
+// its own line and colour (the
 // library drops any line but thin/medium, and every colour but RGB), and
 // wrapText="true" (it only knows "1"). Colours come out as RGB, the only
 // kind Calc's model holds.
@@ -616,6 +647,20 @@ function readStyleParts( zip )
         return fg ? colorOf( fg[ 0 ] ) : null;
     });
 
+    // A font's colour given as a theme colour or a palette number: the
+    // library reads RGB only, so the blue of Excel's "Title" came back black.
+    // The plain text colour (theme 1 with no tint, palette 8 or 64,
+    // automatic) stays no colour, as before: Excel puts it on nearly every
+    // font, and as RGB black every styled cell would be written with it.
+    const fontColors = items( block( 'fonts' ), 'font' ).map( function( fx )
+    {
+        const cl = /<(?:\w+:)?color\b[^>]*>/.exec( fx );
+        if( ! cl || /\brgb="/.test( cl[ 0 ] ) ) return null;         // none, or one the library reads
+        const tint = /\btint="([^"]*)"/.exec( cl[ 0 ] );
+        if( /\bauto="(?:1|true)"|\bindexed="(?:8|64)"/.test( cl[ 0 ] ) || ( /\btheme="1"/.test( cl[ 0 ] ) && ! ( tint && parseFloat( tint[ 1 ] ) ) ) ) return null;
+        return colorOf( cl[ 0 ] );
+    });
+
     const SIDE_TAGS = { top: 'top', right: 'right|end', bottom: 'bottom', left: 'left|start' };
     const borders = items( block( 'borders' ), 'border' ).map( function( bx )
     {
@@ -641,6 +686,7 @@ function readStyleParts( zip )
         const id = function( n ) { const m = new RegExp( '\\b' + n + '="(\\d+)"' ).exec( x ); return m ? +m[ 1 ] : 0; };
         // Locked unless it says not: Excel's default (see worksheetToSheet).
         return { fill: fills[ id( 'fillId' ) ] || null, border: borders[ id( 'borderId' ) ] || null,
+                 fontColor: fontColors[ id( 'fontId' ) ] || null,
                  wrap: /\bwrapText="(?:1|true)"/.test( x ),
                  locked: ! /<(?:\w+:)?protection\b[^>]*\blocked="(?:0|false)"/.test( x ) };
     });
@@ -1165,6 +1211,10 @@ function stashActiveSheet()
         if( meta && meta.comment && meta.comment.value )
             activeSheet.comments[ encodeCell( { r: meta.row, c: meta.col } ) ] = meta.comment.value;
     });
+
+    // The other sheets' formulas that point here, as the engine moved them
+    // after a row or column went in or out (grid.js, followMovedLines).
+    followMovedLines();
 }
 
 function formulaEngine()
@@ -1253,6 +1303,12 @@ function sheetToWorksheet( sh, xlsx )
             // cannot read - it offers to repair the file, and a repair drops
             // formulas. An empty text result is valid and recalculated anyway.
             if( xlsx && cell.f && cell.v === undefined ) { cell.t = 's'; cell.v = ''; }
+
+            // A .csv holds each number as text: its own (csvNumber), not the
+            // library's, which reads no format off cell.s. It stays a number
+            // cell, so writeCsv never guards a negative amount.
+            if( ! xlsx && cell.t === 'n' && typeof cell.v === 'number' )
+                cell.w = csvNumber( cell.v, ( sh.cellStyles[ addr ] || lineStyle( sh, r, c ) || {} ).numFmt || cell.z );
 
             if( style ) cell.s = style;
 
@@ -1446,6 +1502,27 @@ function sheetToWorksheet( sh, xlsx )
     return ws;
 }
 
+// A number in a .csv. With a number format, through it, as the grid shows
+// it - a date in its own order, an amount with its decimals - but with the
+// "." a .csv is read back with (readCsv), whatever the language. With none,
+// every digit it has, up to the 15 a number keeps, as the grid shows it too.
+// The library's writer used its 11-character General on every number: a
+// date went out as 45672, 123456789012 as 1.23457E+11 (and came back as
+// 123457000000), 1234.56789012 as 1234.56789.
+function csvNumber( v, fmt )
+{
+    if( fmt && fmt !== 'General' && fmt !== '@' )
+    {
+        // Excel's built-in short date is the system's: in the order the grid
+        // shows it (grid.js, showNumber). The blanks an accounting format
+        // pads with (_- and * ) only line a cell up: " 9.99 € " is 9.99 €.
+        const code = fmt === 'm/d/yy' ? shortDate() : fmt === 'm/d/yy h:mm' ? shortDate() + ' h:mm' : fmt;
+        try { return formatNumber( code, v, { date1904: !! doc.date1904 } ).trim(); }
+        catch( _ ) { /* a format the library cannot read: written plain */ }
+    }
+    return String( Number.isInteger( v ) ? v : Number( v.toPrecision( 15 ) ) );
+}
+
 const PROTECT_TAG = '<sheetProtection sheet="1" formatCells="0" formatColumns="0" formatRows="0" insertColumns="0" insertRows="0"'
                   + ' insertHyperlinks="0" deleteColumns="0" deleteRows="0" sort="0" autoFilter="0" pivotTables="0"/>';
 
@@ -1608,6 +1685,9 @@ function xlsxStyleToObj( s, x )
         if( s.font.size )                       o.size       = s.font.size;
         if( s.font.color && s.font.color.rgb )  o.color      = s.font.color.rgb.slice( -6 ).toUpperCase();
     }
+
+    // A theme or palette colour, which the library does not read (readStyleParts).
+    if( ! o.color && x && x.fontColor ) o.color = x.fontColor;
 
     if( x ) { if( x.fill ) o.bg = x.fill; }
     else if( s.fill && s.fill.fgColor && s.fill.fgColor.rgb )

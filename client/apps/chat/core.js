@@ -281,12 +281,47 @@
         return C.S.user ? "u:" + C.S.user : "";
     };
 
-    // The owner's account, asked when the boot's probe brought none.
+    // The owner's account, asked when the boot's probe brought none (the page
+    // started offline). Until the server answers, the readable cookie
+    // "nayive_who" this page loaded with stands in (shared/i18n.js AyniWho;
+    // "role:name", escaped - server/go/store_owner.go): it needs no network,
+    // so the outbox and the drafts work offline too. The server's answer
+    // wins; compose.js asks again when the network is back.
+    var whoGuessed = false;     // C.S.user is the cookie's, not yet the server's
+    C.whoGuessed = function () { return whoGuessed; };
+
+    // This account's scopes before an admin renamed it: the readable cookie
+    // "nayive_was" ("user:ana2/user:ana", escaped - server/go/
+    // store_owner.go), only when its first name is this page's owner. What
+    // the device keeps under them is this account's (compose.js loadOutbox).
+    // shared/ayni/ayni-store.js does the same on the pages that load it -
+    // Chat does not.
+    C.oldScopes = function ()
+    {
+        if( C.S.mode !== "owner" || ! C.S.user ) return [];
+        try
+        {
+            var m = document.cookie.match( /(?:^|;\s*)nayive_was=([^;]*)/ );
+            var l = ( m && m[ 1 ] ? m[ 1 ].split( "/" ) : [] ).map( function ( w ) { return decodeURIComponent( w ); } );
+            if( l.length < 2 || l[ 0 ] !== "user:" + C.S.user ) return [];
+            return l.slice( 1 ).filter( function ( w ) { return w.indexOf( "user:" ) === 0 && w.length > 5 && w !== l[ 0 ]; } )
+                    .map( function ( w ) { return "u:" + w.slice( 5 ); } );
+        }
+        catch( _ ) { return []; }
+    };
     C.whoami = async function ()
     {
-        if( C.S.mode === "owner" && ! C.S.user && window.AyniNet )
+        if( C.S.mode !== "owner" ) return C.S.user;
+        if( ! C.S.user )
         {
-            try { var w = await AyniNet.probeAccess(); C.S.user = ( w && w.user ) || ""; } catch( _ ) {}
+            var v = "";
+            try { v = decodeURIComponent( ( window.AyniWho && AyniWho.atLoad ) || "" ); } catch( _ ) {}
+            var at = v.indexOf( ":" );
+            if( at > 0 && at < v.length - 1 ) { C.S.user = v.slice( at + 1 ); whoGuessed = true; }
+        }
+        if( ( ! C.S.user || whoGuessed ) && window.AyniNet )
+        {
+            try { var w = await AyniNet.probeAccess(); C.S.user = ( w && w.user ) || ""; whoGuessed = false; } catch( _ ) {}
         }
         return C.S.user;
     };

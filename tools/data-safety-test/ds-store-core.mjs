@@ -8,6 +8,9 @@
 //     conflicts store gets the conflict and the first tab's work stays.
 // K2 (store-core #2): the browser's storage failing never answers "saved"
 //     with nothing sent.
+// A1-01 (audit 2026-11-27): nor does a database that never opened
+//     (indexedDB.open failing before the store loads): the save used to sit
+//     in the page's memory and answer "offline" - safe, from the apps' side.
 // K3 (store-core #3): another tab's read never replaces this tab's unsent
 //     edit in the cache.
 // K4 (store-core #4): one transaction for the cache and the outbox; a dirty
@@ -76,10 +79,12 @@ section( "A2 · ONE LIST IN TWO TABS (MERGING STORE)" );
     const w1 = JSON.parse( await A.evaluate( `( offline( true ), M.oth.push( { id: 'A1' } ), J( SM.write( '${H}', JSON.stringify( M.oth ) ) ) )` ) );
     ok( w1.offline, "tab A's save waits", w1 );
     await seed( phone, H, '[{"id":"a"},{"id":"P"}]' );
-    await A.evaluate( "offline( false )" );
+    // Tab A stays offline while tab B sends its save: back online first, A's
+    // own "online" would send (and merge) it itself.
     await B.evaluate( "SM.flush().then( () => true )" );
     ok( await untilNode( () => { const g = ids( H ) || []; return g.length === 3 && g.includes( "A1" ) && g.includes( "P" ); } ), "tab B sends it, merged with the phone's", disk( H ) );
     ok( await A.until( `EV.some( e => e.merged === '${H}' && e.body.indexOf( '"P"' ) !== -1 )` ), "tab A is handed the merged list" );
+    await A.evaluate( "offline( false )" );
     const w2 = JSON.parse( await A.evaluate( `( M.oth.push( { id: 'A2' } ), J( SM.write( '${H}', JSON.stringify( M.oth ) ) ) )` ) );
     ok( await untilNode( () => ( ids( H ) || [] ).includes( "A2" ) ) && ( ids( H ) || [] ).includes( "P" ),
         "tab A saves again from its older list: the phone's item is still in the file", { w2, disk: disk( H ) } );
@@ -144,10 +149,13 @@ section( "A1 · ONE DOCUMENT IN TWO TABS (CONFLICTS STORE)" );
         await B.evaluate( "SC.state" ) );
     const box = await B.evaluate( `idb( 'outbox', '${G}' )` );
     ok( box && box.body === "o0\noffline in tab A\n", "tab A's waiting save was not replaced", box && box.body );
-    for( const c of [ A, B ] ) await c.evaluate( "offline( false )" );
+    // Tab B back first, tab A once B's is up: back at once, each tab's own
+    // "online" sends, in no fixed order.
+    await B.evaluate( "offline( false )" );
     await B.evaluate( "SC.flush().then( () => true )" );
-    await A.evaluate( "SC.flush().then( () => true )" );
     ok( await untilNode( () => disk( G ) === "o0\noffline in tab B\n" ), "the first to reach the server is saved", disk( G ) );
+    await A.evaluate( "offline( false )" );
+    await A.evaluate( "SC.flush().then( () => true )" );
     ok( await A.until( "EV.some( e => e.conflict )" ) && await A.evaluate( `SC.conflicted( '${G}' )` ),
         "the second gets the conflict question - and keeps its text", await A.evaluate( `idb( 'outbox', '${G}' )` ) );
 }
@@ -176,7 +184,9 @@ section( "A1 · TWO SAVES OF ONE TAB, SENT DIRECTLY (ANOTHER TAB'S SAVE WAITS)" 
     const F = "files/direct2.txt";
     await seed( phone, F, "v0\n" );
     for( const c of [ A, B ] ) await c.evaluate( `SC.read( '${F}' ).then( () => ( EV.length = 0, LOG.length = 0, true ) )` );
-    await B.evaluate( `( offline( true ), SC.write( '${F}', 'v0\\nB\\n' ).then( () => offline( false ) ) )` );
+    // Tab B stays offline for the whole section: back online, its own
+    // "online" would send the save that must wait.
+    await B.evaluate( `( offline( true ), SC.write( '${F}', 'v0\\nB\\n' ).then( () => true ) )` );
     await A.evaluate( `( () => { const f1 = window.fetch; window.ah = null; window.after = false;
         window.fetch = async function ( u, o ) { const r = await f1.apply( this, arguments );
             if( window.after && o && o.method === 'PUT' ) { window.after = false; await new Promise( res => { window.ah = res; } ); }
@@ -190,6 +200,7 @@ section( "A1 · TWO SAVES OF ONE TAB, SENT DIRECTLY (ANOTHER TAB'S SAVE WAITS)" 
     const p1 = JSON.parse( await A.evaluate( "p1" ) ), p2 = JSON.parse( await A.evaluate( "p2" ) );
     ok( p1.ok && p2.ok && disk( F ) === "v0\nA1\nA2\n", "both go up, the second last: no conflict against itself", { p1, p2, disk: disk( F ) } );
     ok( ! await A.evaluate( `EV.some( e => e.conflict === '${F}' )` ), "and tab A is asked nothing" );
+    await B.evaluate( "offline( false )" );
 }
 
 //----------------------------------------------------------------------------//
@@ -245,6 +256,43 @@ section( "K2 · THE BROWSER'S STORAGE FAILS" );
     ok( await A.until( "( () => { const ev = new Event( 'beforeunload', { cancelable: true } ); window.dispatchEvent( ev ); return ! ev.defaultPrevented; } )()" ),
         "...after which leaving asks nothing" );
     ok( await A.evaluate( "window.ayniBeforeClose() === true" ), "...nor closing its window" );
+}
+
+//----------------------------------------------------------------------------//
+section( "A1-01 · THE BROWSER'S STORAGE NEVER OPENED" );
+let C = null;
+{
+    // A tab of its own: its indexedDB.open fails (later, as a broken profile
+    // does) before the store loads, so the store has no database at all - not
+    // K2's broken transaction on an open one. (idb() / idbPut() hang there.)
+    C = await A.tab();
+    await C.send( "Page.addScriptToEvaluateOnNewDocument", { source: `IDBFactory.prototype.open = function () { var q = {};
+        setTimeout( function () { if( q.onerror ) q.onerror( new Event( 'error' ) ); }, 5 ); return q; };` } );
+    await C.open( "/nayive/st.html" );
+    const F = "data/t/a1-nodb.json", G = "data/t/a1-nodb-read.json";
+    await seed( phone, F, '[{"id":"a"}]' );
+    await seed( phone, G, '[{"id":"g"}]' );
+    ok( await C.evaluate( `SM.read( '${F}' ).then( r => r.body === '[{"id":"a"}]' )` ), "with no database a read still works" );
+    ok( await C.evaluate( `SM.read( '${G}' ).then( r => r.body === '[{"id":"g"}]' )` ), "...of any file" );
+    await C.evaluate( "offline( true ), netDown = true, true" );
+    ok( await C.evaluate( `SM.read( '${G}' ).then( r => r.body === '[{"id":"g"}]' && r.source === 'cache' )` ),
+        "offline: reading again gives the copy it had (in this page's memory, as before)" );
+    const r = JSON.parse( await C.evaluate( `SM.write( '${F}', JSON.stringify( [ { id: 'a' }, { id: 'no-database' } ] ) )
+        .then( r => { const ev = new Event( 'beforeunload', { cancelable: true } ); window.dispatchEvent( ev );
+                      r.guard = ev.defaultPrevented; r.close = window.ayniBeforeClose ? window.ayniBeforeClose() : 'none';
+                      return JSON.stringify( r ); } )` ) );
+    ok( ! r.ok && r.pageOnly && ! r.offline && ! r.needsAuth,
+        "no database AND no network: NOT saved (pageOnly, none of offline / needsAuth - the apps' \"safe here\")", r );
+    ok( r.guard === true, "and leaving that page asks first (the edit is only there)", r );
+    ok( r.close === false, "...and so does closing its desktop window (ayniBeforeClose)", r );
+    ok( await C.evaluate( `SM.read( '${F}' ).then( r => r.body.indexOf( 'no-database' ) !== -1 )` ), "a read in that page still shows the edit" );
+    ok( ( ids( F ) || [] ).join() === "a", "nothing reached the disk meanwhile", disk( F ) );
+    await C.evaluate( "offline( false ), netDown = false, SM.flush().then( () => true )" );
+    ok( await untilNode( () => ( ids( F ) || [] ).includes( "no-database" ) ), "and it goes up once the network is back", disk( F ) );
+    ok( await C.until( "( () => { const ev = new Event( 'beforeunload', { cancelable: true } ); window.dispatchEvent( ev ); return ! ev.defaultPrevented; } )()" ),
+        "...after which leaving asks nothing" );
+    ok( await C.evaluate( `LOG.filter( l => l.put === '${F}' ).every( l => l.st === 200 || l.st === 201 )` ),
+        "...and it was never sent against itself (no 412: one save, one place)", await C.evaluate( "LOG" ) );
 }
 
 //----------------------------------------------------------------------------//
@@ -349,6 +397,6 @@ section( "PENDING / ONSAVED / SIGN-OUT CLEARS ALL (needs of earlier batches)" );
         "the Chat text typed after the count is kept (and said to be left)", left );
 }
 
-const errs = A.logs.concat( B.logs ).filter( l => /EXCEPTION/.test( l ) );
+const errs = A.logs.concat( B.logs, C ? C.logs : [] ).filter( l => /EXCEPTION/.test( l ) );
 ok( errs.length === 0, "no exceptions in the pages", errs.slice( 0, 3 ) );
 await done( A, s );

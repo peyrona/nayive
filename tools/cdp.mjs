@@ -65,11 +65,13 @@ export async function attach( wsUrl )
     let id = 0;
     const waiting = new Map();
     const logs    = [];
+    const hears   = [];      // on( method, fn ): fn( params ) for every such event
 
     ws.onmessage = e =>
     {
         const m = JSON.parse( e.data );
         if( m.id && waiting.has( m.id ) ) { waiting.get( m.id )( m ); waiting.delete( m.id ); }
+        if( m.method ) for( const h of hears ) if( h.method === m.method ) { try { h.fn( m.params ); } catch {} }
         if( m.method === "Runtime.consoleAPICalled" )
             logs.push( m.params.args.map( a => a.value ?? a.description ).join( " " ) );
         // "Failed to load resource: 404" and the like: the red lines a person
@@ -108,5 +110,7 @@ export async function attach( wsUrl )
         return d?.result?.value;
     };
 
-    return { send, evaluate, logs };
+    const on = ( method, fn ) => { hears.push( { method, fn } ); };
+
+    return { send, evaluate, logs, on };
 }

@@ -945,7 +945,13 @@
         var who = C.scope();
         if( ! who ) return;
         var all = await outTx( "readonly", function ( os ) { return os.getAll( IDBKeyRange.bound( "chat:", "chat:\uffff" ) ); } ) || [];
-        all.forEach( function ( r ) { if( r.who === who && r.cid && ! outbox.has( r.cid ) ) outbox.set( r.cid, r ); } );
+        var was = C.oldScopes();        // kept before the admin renamed this account: its own now
+        all.forEach( function ( r )
+        {
+            if( ! r.cid || outbox.has( r.cid ) ) return;
+            if( was.indexOf( r.who ) !== -1 ) { r.who = who; outPut( r ); }
+            if( r.who === who ) outbox.set( r.cid, r );
+        } );
         if( S.v >= 0 ) C.checkOutbox();    // the list is in: some waiting for a chat that is gone?
         if( ! outbox.size ) return;
         C.renderList();
@@ -1144,7 +1150,26 @@
         }, final: function () { outDel( r.cid ); } } );
     };
 
-    window.addEventListener( "online", function () { C.flushOutbox(); } );
+    // A page that started offline knows its owner only from the cookie, or
+    // not at all (core.js C.whoami): asked again now, and what other pages
+    // left waiting for that account is loaded. What this page kept under
+    // another name than the server's stays on the device, for that account's
+    // own page: it never goes up as this one.
+    window.addEventListener( "online", async function ()
+    {
+        if( S.mode === "owner" && ( ! C.scope() || C.whoGuessed() ) )
+        {
+            var was = C.scope();
+            await C.whoami();
+            if( was && C.scope() !== was )
+            {
+                outbox.forEach( function ( r, cid ) { if( r.who === was ) outbox.delete( cid ); } );
+                C.renderList();
+            }
+            await C.loadOutbox();
+        }
+        C.flushOutbox();
+    } );
 
     // ---------------------------------------------------------------------
     // the emoji and clip panels

@@ -915,8 +915,8 @@ function csvLosses()
         out.push( 'calc.lossyCsvFormulas' );
 
     // Only a look that shows. Not the number format (a date or an amount is
-    // written out the way it shows), nor the font a file puts on every cell,
-    // nor plain black text.
+    // written out through it, with "." as the decimal mark: codec.js,
+    // csvNumber), nor the font a file puts on every cell, nor plain black text.
     // Whole rows and columns count too (see THE LOOK OF A CELL in grid.js).
     const shows = function( st )
     {

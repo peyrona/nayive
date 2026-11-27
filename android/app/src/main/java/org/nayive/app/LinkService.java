@@ -271,13 +271,15 @@ public class LinkService extends Service {
                 r = Api.get(this, "/api/device/wait?v=" + Uri.encode(version) + (ear != null ? "&ear=1" : "")
                                 + "&tz=" + Uri.encode(java.util.TimeZone.getDefault().getID())
                                 + "&lang=" + Uri.encode(java.util.Locale.getDefault().getLanguage())
-                                + (lastUnlock > 0 ? "&unlock=" + lastUnlock : ""),
+                                + (lastUnlock > 0 ? "&unlock=" + lastUnlock : "")
+                                // Some note would not show here: its Chrome gets them too (N1-04).
+                                + (Notes.allShow(this) ? "" : "&notif=0"),
                         (holdSeconds + 30) * 1000);
             } catch (IOException e) {
                 failures++;
                 Log.i(TAG, "wait failed (" + failures + "): " + e);
                 if (failures >= 3) onMain(() -> show(Notes.Link.OFFLINE));
-                pause(backoff(failures));
+                pauseAfterError(backoff(failures));
                 continue;
             }
             if (!alive) break;   // stopped while the wait was out: act on nothing
@@ -311,13 +313,27 @@ public class LinkService extends Service {
             } else {
                 failures++;
                 Log.i(TAG, "wait answered " + r.status);
-                pause(backoff(failures));
+                pauseAfterError(backoff(failures));
             }
         }
     }
 
     private static long backoff(int failures) {
         return Math.min(5 * 60_000L, 5_000L << Math.min(failures, 6));
+    }
+
+    /** The longest wait after an error that keeps the CPU up (N1-01). */
+    private static final long AWAKE_RETRY_MS = 60_000L;
+
+    /**
+     * The wait after an error (a restart of the server - every deploy -, a 502).
+     * A short one keeps the CPU up, with a time limit: asleep, wait() counts
+     * only awake time and the phone would stay unlinked far longer. A long one
+     * (after the third error) waits as before: it must not keep the CPU awake.
+     */
+    private void pauseAfterError(long ms) {
+        if (ms <= AWAKE_RETRY_MS) wake.acquire(ms + 10_000);   // + the next wait's connect
+        pause(ms);
     }
 
     /**
@@ -414,23 +430,53 @@ public class LinkService extends Service {
         return Tracker.allowedAlways(this) ? Notes.Link.TRACKING : Notes.Link.FIX;
     }
 
+    /** Notes shown here, not acked yet: an older one that could not show holds the ack (main thread). */
+    private final Set<Long> shownNotes = new java.util.HashSet<>();
+
     /**
      * The server's notes: each one newer than the last shown, then one ack up
      * to the newest - the server keeps them until then (and resends them after
      * a lost answer; lastNote stops them showing twice).
+     *
+     * A note that would not show here (notifications off, its channel blocked:
+     * N1-04) is not acked: it stays on the server and shows once it can - the
+     * wait said notif=0 meanwhile, so its Chrome got it too. The ack is "up to
+     * an id", so it stops below the oldest such note; the newer ones shown
+     * meanwhile are remembered in shownNotes, not shown twice. An SOS rings
+     * even where its note cannot show: the alarm is the point.
      */
     private void showNotes(JSONArray notes) {
         if (notes == null || notes.length() == 0) return;
-        long last = Prefs.lastNote(this), newest = 0;
+        long last = Prefs.lastNote(this);
+        java.util.TreeMap<Long, Boolean> done = new java.util.TreeMap<>();   // id -> shown (now or before)
         for (int i = 0; i < notes.length(); i++) {
             JSONObject n = notes.optJSONObject(i);
             if (n == null) continue;
             long id = n.optLong("id", 0);
-            newest = Math.max(newest, id);
-            if (id <= last) continue;
+            boolean sos = n.optBoolean("sos", false);
+            // An SOS rung before is never rung again - after a restart either.
+            if (id <= last || shownNotes.contains(id) || (sos && id <= Prefs.lastSosNote(this))) {
+                done.put(id, true);
+                continue;
+            }
+            String tag = n.optString("tag", "");
+            if (!sos && !Notes.canShow(this, Notes.channelOf(tag, false))) {
+                done.put(id, false);
+                continue;
+            }
             Notes.note(this, id, n.optString("title", "Nayive"), n.optString("body", ""),
-                    n.optString("tag", ""), n.optString("url", ""), n.optBoolean("quiet", false), n.optBoolean("sos", false));
+                    tag, n.optString("url", ""), n.optBoolean("quiet", false), sos);
+            shownNotes.add(id);
+            if (sos) Prefs.setLastSosNote(this, id);
+            done.put(id, true);
         }
+        long newest = 0;   // the newest id with every note up to it shown
+        for (java.util.Map.Entry<Long, Boolean> e : done.entrySet()) {
+            if (!e.getValue()) break;
+            newest = e.getKey();
+        }
+        long acked = newest;
+        shownNotes.removeIf(id -> id <= acked);
         if (newest > last) Prefs.setLastNote(this, newest);
         if (newest > 0) {
             long upTo = newest;

@@ -127,6 +127,7 @@ section( "S5 · A REMOVED PERSON'S EXACT PART" );
                            { id: "e4", type: "expense", amount: 600, currency: "EUR", paidBy: "m1", split: { mode: "equal", among: [ "m1", "m2", "m3" ] } } ] };
     let saved = 0;
     const f = appFns( PAGE, [ "saveMembers", "withoutGone" ], { M, T, Ayni, current: g, ms: g.members.filter( ( m ) => m.id !== "m3" ), msGone: [ "m3" ],
+                                                                msWas: g.members.map( ( m ) => ( { ...m } ) ),   // the sheet opened with all three
                                                                 persist: () => saved++, closeSheet() {}, renderGroup() {} } );
     f.saveMembers();
     const p1 = g.entries[ 0 ].split.parts;

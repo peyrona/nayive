@@ -90,7 +90,12 @@ finally
 {
     await b.kill();
     try { fs.writeFileSync( STOP, "" ); } catch {}
-    setTimeout( () => { try { server.kill(); } catch {} }, 1500 );
+    // The test server looks for the stop file every 200 ms and returns, and
+    // `go test` ends with it. The folder (and the file) go only after that:
+    // removed at once, the server never saw it - and killing `go test` left
+    // its nayive.test running for its 15 minutes.
+    await new Promise( r => { if( server.exitCode !== null ) r(); else { server.once( "exit", r ); setTimeout( r, 10000 ); } } );
+    try { server.kill(); } catch {}
     try { fs.rmSync( TMP, { recursive: true, force: true } ); } catch {}
 }
 console.log( `${pass} passed, ${fail} failed` );

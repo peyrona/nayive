@@ -15,8 +15,11 @@ package main
 //     while the phone was seen within appNotesFresh: the app shows the same
 //     notification, it must not come twice. Seen longer ago, its app may be
 //     dead (S6-02): that Chrome gets web push too - twice beats never.
-//   - A wait with notif=0 says the app cannot show notes (N1-04): that phone
-//     is no target, its Chrome gets web push. Kept in memory, as the zone.
+//   - A wait with notif=0 says the app cannot show every note (N1-04): its
+//     Chrome gets web push too, and the phone keeps its notes - both, as for
+//     a phone not seen lately. The app shows them once it can (it acks only
+//     what it showed), and its SOS alarm still rings; a phone with no Chrome
+//     subscribed is never left with nothing. Kept in memory, as the zone.
 //   - VapidStore.SendJSON hands such a target to queueNote instead of a push
 //     service; the phone's wait carries the queue as "notes", the app shows
 //     them and acks the last id it showed (POST /api/device/ack {notes}).
@@ -119,7 +122,7 @@ func (d *Devices) saveNotes() bool {
 }
 
 // phoneLocale is what the phone's wait says about it. noNotes: notif=0, the
-// app cannot show notes (N1-04).
+// app cannot show every note (N1-04): its Chrome gets them too.
 type phoneLocale struct {
 	tz, lang string
 	noNotes  bool
@@ -154,8 +157,7 @@ func (d *Devices) notePhones(user string) []deviceRow {
 	var out []deviceRow
 	for _, r := range d.rows {
 		seen := max(r.Seen, d.seen[r.ID])
-		if r.Owner == user && r.App >= appNotesMin && time.Since(time.Unix(seen, 0)) < appNotesStale &&
-			!d.locales[r.ID].noNotes {
+		if r.Owner == user && r.App >= appNotesMin && time.Since(time.Unix(seen, 0)) < appNotesStale {
 			r.Seen = seen
 			out = append(out, r)
 		}
@@ -164,7 +166,7 @@ func (d *Devices) notePhones(user string) []deviceRow {
 }
 
 // pushTargets: subs without the Chrome inside each phone seen within
-// appNotesFresh, plus one target per phone. Its words: that Chrome's language,
+// appNotesFresh that can show notes, plus one target per phone. Its words: that Chrome's language,
 // else the account's, else the phone's own. Its zone: the phone's, else that
 // Chrome's ("" = the account's).
 func (d *Devices) pushTargets(user string, subs []PushSub, accountLang *string) []PushSub {
@@ -179,7 +181,8 @@ func (d *Devices) pushTargets(user string, subs []PushSub, accountLang *string) 
 		for _, p := range phones {
 			if p.Endpoint != "" && p.Endpoint == s.Endpoint {
 				inside[p.ID] = s
-				taken = time.Since(time.Unix(p.Seen, 0)) < appNotesFresh // longer ago: both (S6-02)
+				// Longer ago (S6-02), or notif=0 (N1-04): both.
+				taken = time.Since(time.Unix(p.Seen, 0)) < appNotesFresh && !d.localeOf(p.ID).noNotes
 				break
 			}
 		}

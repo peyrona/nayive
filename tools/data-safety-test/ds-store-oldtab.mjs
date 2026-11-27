@@ -35,7 +35,9 @@ section( "L4 · ANOTHER ACCOUNT'S SAVE KEPT BESIDE, AND AN OLD TAB" );
     await seed( beto, F, '[{"id":"b"}]' );
     await A.open( "/nayive/st.html" );
     await A.evaluate( `SM.read( '${F}' ).then( r => { M.l = JSON.parse( r.body ); return true; } )` );
-    await A.evaluate( `( offline( true ), M.l.push( { id: 'ana-unsent' } ), SM.write( '${F}', JSON.stringify( M.l ) ).then( () => true ) )` );
+    // netDown (only /api/files fails), not offline(): beto and ana sign in
+    // from this tab below, and a tab really offline could not (store-lib.mjs).
+    await A.evaluate( `( netDown = true, M.l.push( { id: 'ana-unsent' } ), SM.write( '${F}', JSON.stringify( M.l ) ).then( () => true ) )` );
     await login( A, "beto", "bbb" );
     const B = await A.tab();
     await B.open( "/nayive/st.html" );

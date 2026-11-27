@@ -1,11 +1,15 @@
 package org.nayive.app;
 
+import android.Manifest;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
@@ -191,8 +195,8 @@ final class Notes {
         }
         Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.ORIGIN + (url.isEmpty() ? "/nayive/" : url)))
                 .setClass(c, Launcher.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        boolean chat = tag.startsWith("chat-") || tag.startsWith("call-");
-        Notification n = new NotificationCompat.Builder(c, chat ? NayiveApp.CH_MESSAGES : NayiveApp.CH_ALERTS)
+        boolean chat = NayiveApp.CH_MESSAGES.equals(channelOf(tag, false));
+        Notification n = new NotificationCompat.Builder(c, channelOf(tag, false))
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -203,6 +207,33 @@ final class Notes {
                 .setContentIntent(PendingIntent.getActivity(c, (int) (id ^ (id >>> 32)), open, IMMUTABLE))
                 .build();
         c.getSystemService(NotificationManager.class).notify(tag, NOTE, n);
+    }
+
+    /** The channel a server note goes to (note(), sosNote()). */
+    static String channelOf(String tag, boolean sos) {
+        if (sos) return NayiveApp.CH_FIND;
+        return tag.startsWith("chat-") || tag.startsWith("call-") ? NayiveApp.CH_MESSAGES : NayiveApp.CH_ALERTS;
+    }
+
+    /**
+     * Whether a note on `channel` would show: notify() does not fail when the
+     * permission is off (Android 13+), notifications are off for the app or
+     * the channel is blocked - it shows nothing (N1-04).
+     */
+    static boolean canShow(Context c, String channel) {
+        if (Build.VERSION.SDK_INT >= 33
+                && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (!nm.areNotificationsEnabled()) return false;
+        NotificationChannel ch = nm.getNotificationChannel(channel);
+        return ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    /** Every kind of server note would show here: if not, the wait says notif=0 and its Chrome gets them too. */
+    static boolean allShow(Context c) {
+        return canShow(c, NayiveApp.CH_MESSAGES) && canShow(c, NayiveApp.CH_ALERTS) && canShow(c, NayiveApp.CH_FIND);
     }
 
     /**

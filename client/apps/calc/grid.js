@@ -1010,7 +1010,112 @@ function applyRowOrder( first, last, order )
 // and their styles, links and sizes come back with them.
 
 const REMOVED_KEEP = 100;   // removals remembered for undo
-let removedStash   = [];    // [{ axis, at, n, styles, links, sizes, sizesSrc, merges, raw, autofilter }]
+let removedStash   = [];    // [{ axis, at, n, styles, links, sizes, sizesSrc, merges, raw, autofilter, names }]
+
+// Rows or columns went in or out of the sheet on the grid since the other
+// sheets last read their formulas back (followMovedLines).
+let linesMoved = false;
+
+// A formula on ANOTHER sheet that points at this one (=Hoja1!B5) is moved by
+// the formula engine when a row goes in above B5 - but only the sheet on the
+// grid is read back from the engine by itself (Handsontable's source data).
+// The others kept B5: they were saved so, and going back to one, or renaming
+// a sheet, put B5 back into the engine. So, before the sheet is written or
+// left (stashActiveSheet), each formula of another sheet that names this one
+// takes the engine's text: a formula for a formula, never a value, and not
+// on a sheet the engine does not hold. One the engine now has naming it
+// counts too: a removal saved as =#REF!, then its Ctrl+Z (=Hoja1!B5 again).
+function followMovedLines()
+{
+    const hf = formulaEngine();
+    if( ! linesMoved || ! hf ) return;
+    linesMoved = false;
+
+    const name  = activeSheet.name;
+    const names = function( f ) { return renameInFormula( f, name, '\u0001' ) !== f; };
+    doc.sheets.forEach( function( sh )
+    {
+        if( sh === activeSheet ) return;
+
+        let id;
+        try { if( hf.doesSheetExist( sh.name ) ) id = hf.getSheetId( sh.name ); } catch( _ ) {}
+        if( id === undefined ) return;
+
+        ( sh.data || [] ).forEach( function( row, r )
+        {
+            ( row || [] ).forEach( function( v, c )
+            {
+                if( typeof v !== 'string' || v.length < 2 || v.charAt( 0 ) !== '=' ) return;
+
+                let f;
+                try { f = hf.getCellFormula( { sheet: id, row: r, col: c } ); } catch( _ ) {}
+                if( typeof f === 'string' && f.length > 1 && f.charAt( 0 ) === '=' && f !== v && ( names( v ) || names( f ) ) ) row[ c ] = f;
+            } );
+        } );
+    } );
+}
+
+// A workbook name's reference (Hoja1!$B$5:$B$9, a print area) after the move
+// on sheet `sheet`: only the references that name it move. One whose cells
+// were all removed becomes Hoja1!#REF!, as in Excel. Whole rows or columns
+// ($1:$1) are left as they are, as shiftRef leaves them.
+function shiftNamedRefs( f, sheet, axis, at, n )
+{
+    const mark = renameInFormula( f, sheet, '\u0001' );     // every way of naming it, as '\u0001'!
+    if( mark === f ) return f;
+
+    const moved = mark.replace( /'\u0001'!(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)(?![\w(!])/g, function( all, ref )
+    {
+        const to = shiftRef( ref, axis, at, n );
+        return "'\u0001'!" + ( to === null ? '#REF!' : to );
+    } );
+    return moved === mark ? f : renameInFormula( moved, '\u0001', sheet );
+}
+
+// Rows or columns do not go in or out of a sheet that parts Calc keeps
+// verbatim (codec.js, captureRawSheet) sit on or read from: its own
+// pictures, charts and tables, and a chart anywhere in the workbook whose
+// series name it. Calc cannot move those: they would stay over the old cells,
+// and a table there is a file Excel has to repair. Refused, as renameSheet
+// refuses a new name. The sheet's own conditional formats and validations
+// do move (shiftRawXml). An empty drawing (Excel and LibreOffice leave some
+// behind) has nothing on it to stay behind.
+function linesKept()
+{
+    const zip = doc.srcZip;
+    const dec = new TextDecoder();
+    const holds = function( ref )
+    {
+        const part = ref.tag === 'drawing' && zip && zip.files && zip.files[ ref.target.replace( /^\//, '' ) ];
+        return ! part || /<(?:\w+:)?(?:twoCellAnchor|oneCellAnchor|absoluteAnchor)\b/.test( dec.decode( part ) );
+    };
+    if( activeSheet.raw && activeSheet.raw.refs.some( holds ) ) return true;
+
+    if( ! zip || ! zip.files ) return false;
+    return Object.keys( zip.files ).some( function( p )
+    {
+        if( ! /^xl\/charts\/chart[^/]*\.xml$/.test( p ) ) return false;
+        return ( dec.decode( zip.files[ p ] ).match( /<(?:\w+:)?f>[^<]*</g ) || [] ).some( function( t )
+        {
+            const f = t.slice( t.indexOf( '>' ) + 1, -1 ).replace( /&apos;/g, "'" ).replace( /&quot;/g, '"' ).replace( /&amp;/g, '&' );
+            return renameInFormula( f, activeSheet.name, '\u0001' ) !== f;
+        } );
+    } );
+}
+
+// For the before* row and column hooks: true = refused, said in a toast.
+// The grid's own padding ('auto'), Ctrl+Z / Ctrl+Y, and a paste or a fill
+// that runs past the last line (it only adds lines at the end: the grid
+// pastes over, it never pushes cells down) move nothing and go ahead.
+function keptLines( kind, at, source )
+{
+    if( source === 'auto' || /^(?:UndoRedo|CopyPaste|Autofill|autofill)\./.test( source || '' ) ) return false;
+    if( at >= ( kind === 'row' ? table.countRows() : table.countCols() ) ) return false;
+    if( ! linesKept() ) return false;
+
+    Ayni.toast( 'warn', T( 'calc.linesKept' ) );
+    return true;
+}
 
 // Where row/column i ends up when n of them go in at `at` (n > 0) or come
 // out from there (n < 0); -1 = it was one of those removed.
@@ -1189,7 +1294,8 @@ function moveRowsOrCols( axis, at, n, source )
     const taken    = { axis: axis, at: at, n: -n, styles: {}, links: {}, csvRaw: {}, sizes: {}, sizesSrc: {}, lines: {},
                        merges:     activeSheet.merges,
                        raw:        raw ? { cf: raw.cf, dv: raw.dv } : null,
-                       autofilter: activeSheet.autofilter };
+                       autofilter: activeSheet.autofilter,
+                       names:      ( doc.names || [] ).map( function( nm ) { return nm && nm.Ref; } ) };
 
     activeSheet.cellStyles  = shiftAddrMap( activeSheet.cellStyles, axis, at, n, taken.styles );
     activeSheet.links       = shiftAddrMap( activeSheet.links,      axis, at, n, taken.links );
@@ -1206,6 +1312,12 @@ function moveRowsOrCols( axis, at, n, source )
         const ref = shiftRef( activeSheet.autofilter.ref, axis, at, n );
         activeSheet.autofilter = ref ? Object.assign( {}, activeSheet.autofilter, { ref: ref } ) : null;
     }
+
+    // The workbook's names that point into this sheet - a named range, a
+    // print area - move with its cells, as in Excel. The other sheets'
+    // formulas that point here follow later (followMovedLines).
+    ( doc.names || [] ).forEach( function( nm ) { if( nm && typeof nm.Ref === 'string' ) nm.Ref = shiftNamedRefs( nm.Ref, activeSheet.name, axis, at, n ); } );
+    linesMoved = true;
 
     if( n < 0 )
     {
@@ -1247,6 +1359,7 @@ function moveRowsOrCols( axis, at, n, source )
         activeSheet.merges     = s.merges;
         activeSheet.autofilter = s.autofilter;
         if( raw && s.raw ) { raw.cf = s.raw.cf; raw.dv = s.raw.dv; }
+        if( doc.names && s.names.length === doc.names.length ) doc.names.forEach( function( nm, k ) { if( nm ) nm.Ref = s.names[ k ]; } );
         return;
     }
 }
@@ -1670,6 +1783,7 @@ function initGrid( d )
     setPainter( null );      // a look copied from the last file is not this one's
     removedStash  = [];      // a new grid starts a new undo history
     typedFormats  = {};
+    linesMoved    = false;   // the engine is filled from the document below
 
     table = new Handsontable( el,
     {
@@ -1790,8 +1904,12 @@ function initGrid( d )
         // INSERTED AND REMOVED ROWS AND COLUMNS) - padding is not an insert.
         // Deleting a row or column with a locked cell in it is refused, as
         // in Excel; inserting is not.
-        beforeRemoveRow   : function( i, n, rows, source ) { if( lockedLines( 'row', rows, source ) ) return false; },
-        beforeRemoveCol   : function( i, n, cols, source ) { if( lockedLines( 'col', cols, source ) ) return false; },
+        // Neither is done on a sheet with pictures, charts or tables Calc
+        // cannot move (keptLines).
+        beforeCreateRow   : function( i, n, source ) { if( keptLines( 'row', i, source ) ) return false; },
+        beforeCreateCol   : function( i, n, source ) { if( keptLines( 'col', i, source ) ) return false; },
+        beforeRemoveRow   : function( i, n, rows, source ) { if( lockedLines( 'row', rows, source ) || keptLines( 'row', i, source ) ) return false; },
+        beforeRemoveCol   : function( i, n, cols, source ) { if( lockedLines( 'col', cols, source ) || keptLines( 'col', i, source ) ) return false; },
         afterCreateRow    : function( i, n, source ) { if( source !== 'auto' ) { moveRowsOrCols( 'row', i,  n, source ); scheduleAutosave(); } },
         afterRemoveRow    : function( i, n, rows, source ) { moveRowsOrCols( 'row', i, -n, source ); scheduleAutosave(); },
         afterCreateCol    : function( i, n, source ) { if( source !== 'auto' ) { moveRowsOrCols( 'col', i,  n, source ); scheduleAutosave(); } },
@@ -3112,5 +3230,5 @@ export
     table, newSheet, newDoc, doc, activeSheet, defaultSheetName, gridBooting, lastSelection, htThemeName,
     CM_ICONS, addSheet, renameActiveSheet, deleteActiveSheet, switchToSheet, sortByColumn, initGrid, wireFormulaPanel, pasteWithoutStyles,
     editText, localMarks, undoStep, lineStyle, styleOf, blankDoc, calcPrefs, setCalcPrefs, numberLocale, printSheet,
-    isLocked, lockIn, sheetHasLock, tellLocked, selectQuietly
+    isLocked, lockIn, sheetHasLock, tellLocked, selectQuietly, shortDate, followMovedLines
 };

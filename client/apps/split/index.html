@@ -697,6 +697,7 @@
         let es = null;         // the entry sheet's working state (see openEntrySheet)
         let gs = null;         // the group sheet's
         let ms = null;         // the people sheet's working copy of the members
+        let msWas = [];        // ...and the members as it opened (see saveMembers)
         let msGone = [];       // ids removed there that still share expenses
 
         //------------------------------------------------------------------------//
@@ -1882,6 +1883,7 @@
             const g = current;
             if( ! g || g._ro ) return;
             ms = members( g ).map( m => Object.assign( {}, m ) );
+            msWas = ms.map( m => Object.assign( {}, m, { name: ( m.name || '' ).trim() } ) );   // as saveMembers cleans them
             msGone = [];
             renderMembersSheet();
             document.getElementById( 'membersSheetBackdrop' ).showModal();
@@ -1967,6 +1969,25 @@
             const clean = ms.map( m => Object.assign( {}, m, { name: ( m.name || '' ).trim() } ) );
             if( clean.some( m => ! m.name ) ) { Ayni.toast( 'warn', T( 'split.nameAll' ) ); return; }
 
+            // Only what this sheet changed, laid on the people as they are NOW: a
+            // merge meanwhile may have added someone (with expenses) or renamed
+            // one, and writing the sheet's copy dropped that (C10-08).
+            const was  = new Map( msWas.map( m => [ m.id, m ] ) );
+            const mine = new Map( clean.map( m => [ m.id, m ] ) );
+            const diff = ( m, w ) => Object.keys( Object.assign( {}, w, m ) ).filter( k => k !== 'me' && JSON.stringify( m[ k ] ) !== JSON.stringify( w[ k ] ) );
+
+            // Removed here, asked again against the entries as they are now: one
+            // who pays, is paid or alone shares an expense stays (as in
+            // mergeGroup); one who shares more expenses leaves those too.
+            const keepBack = new Set();
+            msWas.forEach( w =>
+            {
+                if( mine.has( w.id ) ) return;
+                const n = M.sharedOnly( withoutGone( g ), w.id );
+                if( n < 0 ) { keepBack.add( w.id ); msGone = msGone.filter( id => id !== w.id ); }
+                else if( n > 0 ) msGone.push( w.id );
+            } );
+
             // Never an expense left shared by nobody: the entries may have
             // changed (another device) since the sheet was drawn (AA2).
             const all = Array.isArray( g.entries ) ? g.entries : [];
@@ -1997,7 +2018,28 @@
                 if( sum !== e.amount ) sp.parts = M.shares( e );
             } );
 
-            g.members = clean;
+            // "Me" is one person: picked here, it is that one and nobody else.
+            const pickedMe = clean.some( m => m.me && ! ( was.get( m.id ) || {} ).me );
+            const out = [];
+            ( Array.isArray( g.members ) ? g.members : [] ).forEach( c =>
+            {
+                const m = mine.get( c.id ), w = was.get( c.id );
+                if( w && ! m && ! keepBack.has( c.id ) ) return;   // removed here
+                const n = Object.assign( {}, c );
+                if( m && w ) diff( m, w ).forEach( k => { if( m[ k ] === undefined ) delete n[ k ]; else n[ k ] = m[ k ]; } );
+                if( pickedMe ) n.me = !! ( m && m.me );
+                out.push( n );
+            } );
+            // Added here, or changed here and removed on the other device (the
+            // edit beats the delete).
+            clean.forEach( m =>
+            {
+                if( out.some( x => x.id === m.id ) ) return;
+                const w = was.get( m.id );
+                if( ! w || diff( m, w ).length || ( m.me && ! w.me ) ) out.push( m );
+            } );
+
+            g.members = out;
             persist( g );
             closeSheet( 'membersSheetBackdrop' );
             renderGroup();
