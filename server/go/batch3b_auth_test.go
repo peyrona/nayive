@@ -48,6 +48,18 @@ func TestWrongGuessesDoNotQueueOthers(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	h := srv.routes()
 
+	// What ana's sign-in costs on its own, here and now: the password check
+	// alone (PBKDF2, ~0.15 s) can pass authFailDelay/2 on a busy machine, so a
+	// fixed limit made this test fail at random. The slower of two tries.
+	alone := time.Duration(0)
+	for range 2 {
+		started := time.Now()
+		if code := loginFrom(h, "ana", "abc", "10.0.0.9"); code != http.StatusOK {
+			t.Fatalf("ana's sign-in alone = %d, want 200", code)
+		}
+		alone = max(alone, time.Since(started))
+	}
+
 	done := make(chan time.Duration)
 	go func() {
 		done <- guessAll(h, [][2]string{
@@ -57,12 +69,15 @@ func TestWrongGuessesDoNotQueueOthers(t *testing.T) {
 	}()
 	time.Sleep(50 * time.Millisecond) // the guesses are in, one holding the lock
 
+	// Queued behind a wrong guess, she would wait for the rest of its delay
+	// (>= authFailDelay - 50 ms) ON TOP of her own cost: half a delay more than
+	// "alone" tells the two apart with room for a busy machine.
 	started := time.Now()
 	if code := loginFrom(h, "ana", "abc", "10.0.0.9"); code != http.StatusOK {
 		t.Fatalf("ana's sign-in = %d, want 200", code)
 	}
-	if waited := time.Since(started); waited > authFailDelay/2 {
-		t.Errorf("ana waited %v behind somebody else's wrong guesses", waited)
+	if waited := time.Since(started); waited > alone+authFailDelay/2 {
+		t.Errorf("ana waited %v (alone: %v) behind somebody else's wrong guesses", waited, alone)
 	}
 
 	// The guesses at ONE name still take their 0.4 s each, one after another,
