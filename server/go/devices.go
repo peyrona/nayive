@@ -1222,7 +1222,7 @@ func (s *Server) deviceWait(w http.ResponseWriter, r *http.Request, dev *deviceR
 	}
 	defer waits.release(key)
 	s.devices.ear.opened(dev.ID, queryValue(r, "ear") == "1")
-	s.devices.setLocale(dev.ID, queryValue(r, "tz"), queryValue(r, "lang"))
+	s.devices.setLocale(dev.ID, queryValue(r, "tz"), queryValue(r, "lang"), queryValue(r, "notif") == "0")
 	s.devices.setApp(dev.ID, r.Header.Get("X-Nayive-App"))
 	if u, err := strconv.ParseInt(queryValue(r, "unlock"), 10, 64); err == nil && u > 0 {
 		s.sos.Alive(dev.Owner, u) // the phone was unlocked then (sos.go)

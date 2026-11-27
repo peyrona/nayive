@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -679,5 +681,174 @@ func TestSosDangerPhone(t *testing.T) {
 	jsonCall(t, client, "POST", base+"/api/sos/watch/stop", `{}`, 200, nil)
 	if n := sosOf(); n != 0 {
 		t.Fatalf("stopped: sos = %d", n)
+	}
+}
+
+// slowPush is a push service that holds every push until release is closed.
+func slowPush(t *testing.T, srv *Server) (hits func() int, release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	n := 0
+	service := newFakePush(t, true, nil)
+	service.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		n++
+		mu.Unlock()
+		<-gate
+		w.WriteHeader(http.StatusCreated)
+	})
+	service.wire(srv.push)
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // before the service closes: it waits for its handlers
+	p256, au := testPushKeys(t)
+	srv.users.AddPushSub("beto", "https://fcm.googleapis.com/fcm/send/beto", p256, au, "es", "Beto", nil)
+	hits = func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return n
+	}
+	return hits, release
+}
+
+func sosOnDisk(t *testing.T, srv *Server) sosFile {
+	t.Helper()
+	var disk sosFile
+	if ok, _ := loadTable(filepath.Join(srv.cfg.ConfigDir, "sos.json"), &disk, quietLog(), ""); !ok {
+		t.Fatal("sos.json unreadable")
+	}
+	return disk
+}
+
+// TestSosWatchKeptWhileItsPushIsSlow (S6-01): the tick runs while a danger
+// watch's push is still going. The alert is on disk from the start, beside
+// the mark, so the tick keeps the watch open (positions keep coming, "safe"
+// and "may be forced" still work) and pushes nothing a second time.
+func TestSosWatchKeptWhileItsPushIsSlow(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	hits, release := slowPush(t, srv)
+	srv.sos.Set(sosUser{Owner: "ana", Contacts: []string{"beto"}})
+	srv.sosMark("ana", func(r *sosUser) bool { r.Watch = time.Now().Unix(); return true })
+
+	done := make(chan *sosAlert, 1)
+	go func() { done <- srv.sosWatchFire("ana", 0, nil) }()
+	waitFor(t, "the watch's push", func() bool { return hits() == 1 })
+
+	srv.sosCheck(time.Now()) // the tick, mid-send
+	id := srv.sos.Get("ana").WatchAlert
+	if id == "" || srv.sosEveryFor("ana") == 0 {
+		t.Fatalf("the tick closed the watch mid-send: watchAlert %q, every %d", id, srv.sosEveryFor("ana"))
+	}
+	disk := sosOnDisk(t, srv)
+	if len(disk.Alerts) != 1 || disk.Alerts[0].ID != id || len(disk.Alerts[0].To) != 1 || !disk.Alerts[0].To[0].Pending {
+		t.Fatalf("on disk mid-send: %+v, want alert %s with beto pending", disk.Alerts, id)
+	}
+
+	release()
+	a := <-done
+	if a == nil || a.ID != id || a.To[0].Sent != 1 || a.To[0].Pending || a.To[0].Retry {
+		t.Fatalf("watch alert = %+v, want reached", a)
+	}
+	srv.sosCheck(time.Now().Add(time.Minute))
+	if hits() != 1 {
+		t.Errorf("pushes = %d, want 1", hits())
+	}
+	if got := sosOnDisk(t, srv).Alerts[0].To[0]; got.Sent != 1 || got.Pending || got.Retry {
+		t.Errorf("on disk after = %+v, want reached", got)
+	}
+}
+
+// TestSosSendCutByARestart (S6-01): the server stops while an automatic
+// alert's push is going. What it left on disk holds the mark AND the alert,
+// its contact pending; the next server tries that contact once, then never
+// again. A pending test alert is not tried again.
+func TestSosSendCutByARestart(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	hits, release := slowPush(t, srv)
+	id, err := srv.devices.Enrol("ana", phoneToken, "Pixel", "", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.sos.Set(sosUser{Owner: "ana", Contacts: []string{"beto"}, Silent: 1})
+	srv.sos.started = time.Now().Add(-time.Hour)
+	srv.devices.mu.Lock()
+	for i := range srv.devices.rows {
+		if srv.devices.rows[i].ID == id {
+			srv.devices.rows[i].Seen = time.Now().Add(-2 * time.Hour).Unix()
+		}
+	}
+	delete(srv.devices.seen, id)
+	srv.devices.mu.Unlock()
+
+	ticked := make(chan struct{})
+	go func() { srv.sosCheck(time.Now()); close(ticked) }()
+	waitFor(t, "the silent alert's push", func() bool { return hits() == 1 })
+	path := filepath.Join(srv.cfg.ConfigDir, "sos.json")
+	cut, err := os.ReadFile(path) // what a kill -9 right now leaves
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left sosFile
+	json.Unmarshal(cut, &left)
+	if len(left.Users) != 1 || left.Users[0].SilentDone == 0 || len(left.Alerts) != 1 ||
+		left.Alerts[0].Kind != "silent" || !left.Alerts[0].To[0].Pending {
+		t.Fatalf("on disk mid-send: users %+v alerts %+v - want the mark and the alert, beto pending", left.Users, left.Alerts)
+	}
+	release()
+	<-ticked
+
+	// The restart: a new table read from what was left.
+	if err := os.WriteFile(path, cut, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.sos = NewSos(srv.cfg.ConfigDir, quietLog())
+	srv.sosCheck(time.Now().Add(time.Minute))
+	if hits() != 2 {
+		t.Fatalf("pushes = %d, want 2 (the cut one tried again)", hits())
+	}
+	if got := sosAlertsOf(srv, "silent"); len(got) != 1 || got[0].To[0].Sent != 1 || got[0].To[0].Pending || got[0].To[0].Retry {
+		t.Fatalf("after the retry = %+v", got)
+	}
+	srv.sosCheck(time.Now().Add(2 * time.Minute))
+	if hits() != 2 {
+		t.Errorf("pushes = %d, want 2 (none after it went through)", hits())
+	}
+
+	// A test alert cut the same way: shown as not reached, never tried again.
+	testCut := sosFile{Users: []sosUser{}, Alerts: []sosAlert{{ID: "t1", From: "ana", Kind: "test",
+		At: time.Now().Unix(), To: []sosSent{{User: "beto", Pending: true}}}}}
+	raw, _ := json.Marshal(testCut)
+	os.WriteFile(path, raw, 0o600)
+	srv.sos = NewSos(srv.cfg.ConfigDir, quietLog())
+	srv.sosCheck(time.Now().Add(3 * time.Minute))
+	if got := sosAlertsOf(srv, "test"); hits() != 2 || len(got) != 1 || got[0].To[0].Pending || got[0].To[0].Retry {
+		t.Errorf("a cut test alert: pushes %d, alert %+v - want no push, not pending", hits(), got)
+	}
+}
+
+// TestSosWatchSendWaitsForThePush (S6-01): the timer's alert is kept before
+// its push goes. The page's "send now" that finds it answers once the push is
+// done - with it still pending the page would read "nobody reached".
+func TestSosWatchSendWaitsForThePush(t *testing.T) {
+	srv, ts, client := newTestServer(t)
+	hits, release := slowPush(t, srv)
+	signIn(t, client, ts.URL, "ana", "abc")
+	jsonCall(t, client, "PUT", ts.URL+"/api/sos", `{"contacts":["beto"]}`, 200, nil)
+	srv.sosMark("ana", func(r *sosUser) bool { r.Watch = time.Now().Unix(); return true })
+	go srv.sosWatchFire("ana", 0, nil) // the timer
+	waitFor(t, "the timer's push", func() bool { return hits() == 1 })
+
+	go func() { time.Sleep(300 * time.Millisecond); release() }()
+	var sent struct {
+		ID string
+		To []sosSent
+	}
+	jsonCall(t, client, "POST", ts.URL+"/api/sos/watch/send", `{}`, 200, &sent)
+	if sent.ID == "" || len(sent.To) != 1 || sent.To[0].Sent != 1 || sent.To[0].Pending {
+		t.Fatalf("send now = %+v, want the timer's alert, reached", sent)
+	}
+	if hits() != 1 {
+		t.Errorf("pushes = %d, want 1", hits())
 	}
 }

@@ -11,8 +11,12 @@ package main
 //
 //   - PushTargets is what each sender notifies: push.json's browsers, with
 //     each phone of the app (from appNotesMin) as one more target, endpoint
-//     appEndpoint+<phone id>. The Chrome inside that phone's TWA is left out:
-//     the app shows the same notification, it must not come twice.
+//     appEndpoint+<phone id>. The Chrome inside that phone's TWA is left out
+//     while the phone was seen within appNotesFresh: the app shows the same
+//     notification, it must not come twice. Seen longer ago, its app may be
+//     dead (S6-02): that Chrome gets web push too - twice beats never.
+//   - A wait with notif=0 says the app cannot show notes (N1-04): that phone
+//     is no target, its Chrome gets web push. Kept in memory, as the zone.
 //   - VapidStore.SendJSON hands such a target to queueNote instead of a push
 //     service; the phone's wait carries the queue as "notes", the app shows
 //     them and acks the last id it showed (POST /api/device/ack {notes}).
@@ -45,6 +49,7 @@ const (
 	appEndpoint   = "nayive-app:"       // + the phone's id: a push target that is a phone
 	appNotesMax   = 30                  // queued per phone; the oldest go first
 	appNotesStale = 14 * 24 * time.Hour // not seen this long: no notes, its Chrome gets web push
+	appNotesFresh = 30 * time.Minute    // seen this lately: the app alone; longer ago its Chrome too (S6-02)
 	appNoteBody   = 1000                // runes of text kept
 )
 
@@ -113,8 +118,12 @@ func (d *Devices) saveNotes() bool {
 	return true
 }
 
-// phoneLocale is what the phone's wait says about it.
-type phoneLocale struct{ tz, lang string }
+// phoneLocale is what the phone's wait says about it. noNotes: notif=0, the
+// app cannot show notes (N1-04).
+type phoneLocale struct {
+	tz, lang string
+	noNotes  bool
+}
 
 // HookPush lets the app's phones receive pushes (server.go). Call once,
 // before serving.
@@ -136,7 +145,8 @@ func (u *Users) PushTargets(user string) []PushSub {
 	return subs
 }
 
-// notePhones is `user`'s phones that show notes, seen lately.
+// notePhones is `user`'s phones that show notes, seen lately; each copy's
+// Seen is the newest, memory included.
 func (d *Devices) notePhones(user string) []deviceRow {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -144,16 +154,19 @@ func (d *Devices) notePhones(user string) []deviceRow {
 	var out []deviceRow
 	for _, r := range d.rows {
 		seen := max(r.Seen, d.seen[r.ID])
-		if r.Owner == user && r.App >= appNotesMin && time.Since(time.Unix(seen, 0)) < appNotesStale {
+		if r.Owner == user && r.App >= appNotesMin && time.Since(time.Unix(seen, 0)) < appNotesStale &&
+			!d.locales[r.ID].noNotes {
+			r.Seen = seen
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// pushTargets: subs without the Chrome inside each phone, plus one target per
-// phone. Its words: that Chrome's language, else the account's, else the
-// phone's own. Its zone: the phone's, else that Chrome's ("" = the account's).
+// pushTargets: subs without the Chrome inside each phone seen within
+// appNotesFresh, plus one target per phone. Its words: that Chrome's language,
+// else the account's, else the phone's own. Its zone: the phone's, else that
+// Chrome's ("" = the account's).
 func (d *Devices) pushTargets(user string, subs []PushSub, accountLang *string) []PushSub {
 	phones := d.notePhones(user)
 	if len(phones) == 0 {
@@ -165,7 +178,8 @@ func (d *Devices) pushTargets(user string, subs []PushSub, accountLang *string) 
 		taken := false
 		for _, p := range phones {
 			if p.Endpoint != "" && p.Endpoint == s.Endpoint {
-				inside[p.ID], taken = s, true
+				inside[p.ID] = s
+				taken = time.Since(time.Unix(p.Seen, 0)) < appNotesFresh // longer ago: both (S6-02)
 				break
 			}
 		}
@@ -193,13 +207,14 @@ func (d *Devices) pushTargets(user string, subs []PushSub, accountLang *string) 
 	return out
 }
 
-// setLocale keeps what the phone's wait says: an IANA zone and a language.
-func (d *Devices) setLocale(id, tz, lang string) {
+// setLocale keeps what the phone's wait says: an IANA zone, a language, and
+// whether the app cannot show notes (notif=0).
+func (d *Devices) setLocale(id, tz, lang string, noNotes bool) {
 	lang = strings.ToLower(strings.TrimSpace(lang))
 	if !contains(UILangs, lang) {
 		lang = ""
 	}
-	loc := phoneLocale{tz: cleanTZ(tz), lang: lang}
+	loc := phoneLocale{tz: cleanTZ(tz), lang: lang, noNotes: noNotes}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.locales[id] = loc

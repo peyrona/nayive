@@ -100,6 +100,10 @@ type sosSent struct {
 	User  string `json:"user"`
 	Sent  int    `json:"sent"`            // devices the push reached
 	Retry bool   `json:"retry,omitempty"` // none reached, for a reason that may pass: try again
+	// Pending: the first push is still going (S6-01: the alert is kept
+	// before it is sent). Found on disk at start, the send was cut by a
+	// restart: ensureLoaded makes it a Retry.
+	Pending bool `json:"pending,omitempty"`
 }
 
 type sosAlert struct {
@@ -144,6 +148,18 @@ func (o *Sos) ensureLoaded() {
 	o.broken = broken
 	if !ok {
 		o.data = sosFile{}
+	}
+	// A send cut by a restart (S6-01): nothing sends in this process yet, so
+	// a contact still pending may not have been told - try again (sosRetry).
+	// A test is never tried again.
+	for i := range o.data.Alerts {
+		a := &o.data.Alerts[i]
+		for j := range a.To {
+			if t := &a.To[j]; t.Pending {
+				t.Pending, t.Retry = false, a.Kind != "test"
+				o.log.Warn("sos: an alert's send was cut by a restart", "user", a.From, "kind", a.Kind, "contact", t.User)
+			}
+		}
 	}
 }
 
@@ -236,6 +252,12 @@ func (o *Sos) addAlert(a sosAlert) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.ensureLoaded()
+	o.addAlertLocked(a)
+	o.save()
+}
+
+// addAlertLocked is addAlert without the lock and the save. Caller holds mu.
+func (o *Sos) addAlertLocked(a sosAlert) {
 	o.data.Alerts = append(o.data.Alerts, a)
 	open := map[string]bool{}
 	for _, u := range o.data.Users {
@@ -261,7 +283,6 @@ func (o *Sos) addAlert(a sosAlert) {
 		}
 		o.data.Alerts = kept
 	}
-	o.save()
 }
 
 // alertFor is alert `id` when `user` sent it or was told.
@@ -278,6 +299,7 @@ func (o *Sos) alertFor(id, user string) *sosAlert {
 			return nil // never shown on the phone a captor may hold
 		}
 		if a.From == user || slices.ContainsFunc(a.To, func(t sosSent) bool { return t.User == user }) {
+			a.To = slices.Clone(a.To) // its own: sentTo changes the kept one meanwhile
 			return &a
 		}
 	}
@@ -538,15 +560,13 @@ func (s *Server) sosCheck(now time.Time) {
 		if u.Silent > 0 && !quiet && settled {
 			seen := s.devices.lastSeen(u.Owner)
 			if seen > u.SilentDone && awakeSince(seen) > time.Duration(u.Silent)*time.Hour {
-				if s.sosMark(u.Owner, func(r *sosUser) bool {
+				s.sosMarkSend(u.Owner, func(r *sosUser) bool {
 					if r.SilentDone >= seen {
 						return false
 					}
 					r.SilentDone = seen
 					return true
-				}) {
-					s.sosAlert(u.Owner, "silent", seen, nil)
-				}
+				}, sosAlert{ID: newChatID(), From: u.Owner, Kind: "silent", At: time.Now().Unix(), Since: seen})
 			}
 		}
 
@@ -568,15 +588,13 @@ func (s *Server) sosCheck(now time.Time) {
 			}
 		case u.Asked != 0 && u.IdleDone != u.Asked && settled && now.Sub(time.Unix(u.Asked, 0)) > sosAnswer:
 			asked := u.Asked
-			if s.sosMark(u.Owner, func(r *sosUser) bool {
+			s.sosMarkSend(u.Owner, func(r *sosUser) bool {
 				if r.Asked != asked || r.IdleDone == asked {
 					return false
 				}
 				r.IdleDone = asked
 				return true
-			}) {
-				s.sosAlert(u.Owner, "idle", u.Alive, nil)
-			}
+			}, sosAlert{ID: newChatID(), From: u.Owner, Kind: "idle", At: time.Now().Unix(), Since: u.Alive})
 		}
 	}
 }
@@ -602,6 +620,38 @@ func (s *Server) sosMark(owner string, fn func(*sosUser) bool) bool {
 		return false
 	}
 	return true
+}
+
+// sosMarkSend is sosMark with alert `a` kept in the SAME save, its contacts
+// pending, and then sent (S6-01). Saved apart, the tick could find the
+// mark's WatchAlert with no alert and close the watch, and a restart between
+// the two saves lost the alert for good. nil when `fn` declined or nothing
+// could be saved (both taken back: the next tick tries again).
+func (s *Server) sosMarkSend(owner string, fn func(*sosUser) bool, a sosAlert) *sosAlert {
+	a = s.sosReady(a) // before the lock: it reads the table itself
+	o := s.sos
+	o.mu.Lock()
+	o.ensureLoaded()
+	u := o.rowLocked(owner, false)
+	if u == nil {
+		o.mu.Unlock()
+		return nil
+	}
+	before, alerts := *u, slices.Clone(o.data.Alerts)
+	if !fn(u) {
+		o.mu.Unlock()
+		return nil
+	}
+	o.addAlertLocked(a)
+	if !o.save() {
+		*u, o.data.Alerts = before, alerts
+		o.mu.Unlock()
+		return nil
+	}
+	o.mu.Unlock()
+	s.sosKick()
+	a = s.sosDeliver(a)
+	return &a
 }
 
 // sosAsk pushes "Are you OK?" to the user's own devices.
@@ -630,36 +680,56 @@ func (s *Server) sosAlertAs(id, owner, kind string, since int64, pos *lastPos) s
 	return s.sosSend(sosAlert{ID: id, From: owner, Kind: kind, At: time.Now().Unix(), Since: since, Pos: pos})
 }
 
-// sosSend pushes `a` to its sender's contacts and keeps it.
+// sosSend keeps `a`, its contacts pending, then pushes it to them (S6-01:
+// kept first, a restart mid-send leaves retries, not a lost alert).
 func (s *Server) sosSend(a sosAlert) sosAlert {
-	owner, kind := a.From, a.Kind
-	u := s.sos.Get(owner)
+	a = s.sosReady(a)
+	s.sos.addAlert(a)
+	return s.sosDeliver(a)
+}
+
+// sosReady fills in `a`'s position and its sender's contacts, each pending.
+func (s *Server) sosReady(a sosAlert) sosAlert {
+	u := s.sos.Get(a.From)
 	if a.Pos == nil {
-		a.Pos = s.devices.Last(owner)
+		a.Pos = s.devices.Last(a.From)
 	}
 	exists := s.users.ListUserNames()
-	reached, retry := 0, false
+	a.To = []sosSent{}
 	for _, c := range u.Contacts {
-		if !slices.Contains(exists, c) {
-			continue
+		if slices.Contains(exists, c) {
+			a.To = append(a.To, sosSent{User: c, Pending: true})
 		}
-		sent, again := s.sosPush(a, c, sosAlertTTL)
-		again = again && kind != "test"
-		a.To = append(a.To, sosSent{User: c, Sent: sent, Retry: again})
+	}
+	return a
+}
+
+// sosDeliver pushes kept alert `a` to each contact, noting each result as it
+// comes; answers `a` with them.
+func (s *Server) sosDeliver(a sosAlert) sosAlert {
+	a.To = slices.Clone(a.To) // its own: the kept one changes only under the lock (sentTo)
+	reached, retry := 0, false
+	for i := range a.To {
+		t := &a.To[i]
+		sent, again := s.sosPush(a, t.User, sosAlertTTL)
+		again = again && a.Kind != "test"
+		t.Sent, t.Retry, t.Pending = sent, again, false
+		s.sos.sentTo(a.ID, t.User, sent, again)
 		if sent > 0 {
 			reached++
 		}
 		retry = retry || again
 	}
-	if a.To == nil {
-		a.To = []sosSent{}
-	}
-	s.sos.addAlert(a)
-	s.log.Info("sos: alert", "user", owner, "kind", kind, "contacts", len(a.To), "reached", reached)
+	s.log.Info("sos: alert", "user", a.From, "kind", a.Kind, "contacts", len(a.To), "reached", reached)
 	if reached == 0 && len(a.To) > 0 {
-		s.log.Warn("sos: alert reached nobody", "user", owner, "kind", kind, "retrying", retry)
+		s.log.Warn("sos: alert reached nobody", "user", a.From, "kind", a.Kind, "retrying", retry)
 	}
 	return a
+}
+
+// pending: a first push of `a` is still going.
+func (a sosAlert) pending() bool {
+	return slices.ContainsFunc(a.To, func(t sosSent) bool { return t.Pending })
 }
 
 // sosPush sends alert `a` to every device of contact `c`, worth delivering for
@@ -751,6 +821,25 @@ func (o *Sos) setSent(id, user string, sent int) {
 	}
 }
 
+// sentTo notes what the first push of alert `id` did for pending `user`.
+func (o *Sos) sentTo(id, user string, sent int, retry bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for i := range o.data.Alerts {
+		if o.data.Alerts[i].ID != id {
+			continue
+		}
+		for j := range o.data.Alerts[i].To {
+			if t := &o.data.Alerts[i].To[j]; t.User == user && t.Pending {
+				t.Sent, t.Retry, t.Pending = sent, retry, false
+				o.save()
+				return
+			}
+		}
+		return
+	}
+}
+
 // recentSent is `owner`'s newest `kind` alert, when it is younger than
 // sosSendGap and reached someone; with a fresh `pos`, that alert takes it.
 func (o *Sos) recentSent(owner, kind string, now time.Time, pos *lastPos) *sosAlert {
@@ -836,18 +925,13 @@ func (s *Server) sosWatchStart(owner string) (int64, bool) {
 // nil when there is none: stopped, already sent, or not saved (the tick tries again).
 func (s *Server) sosWatchFire(owner string, end int64, pos *lastPos) *sosAlert {
 	id := newChatID()
-	if !s.sosMark(owner, func(r *sosUser) bool {
+	return s.sosMarkSend(owner, func(r *sosUser) bool {
 		if r.Watch == 0 || (end != 0 && r.Watch != end) {
 			return false
 		}
 		r.Watch, r.WatchAlert = 0, id
 		return true
-	}) {
-		return nil
-	}
-	s.sosKick()
-	a := s.sosAlertAs(id, owner, "watch", 0, pos)
-	return &a
+	}, sosAlert{ID: id, From: owner, Kind: "watch", At: time.Now().Unix(), Pos: pos})
 }
 
 // sosWatchForce: a stop without the right PIN. The contacts get "may be
@@ -855,18 +939,13 @@ func (s *Server) sosWatchFire(owner string, end int64, pos *lastPos) *sosAlert {
 // alert. nil when nothing was open.
 func (s *Server) sosWatchForce(owner string) *sosAlert {
 	id := newChatID()
-	if !s.sosMark(owner, func(r *sosUser) bool {
+	return s.sosMarkSend(owner, func(r *sosUser) bool {
 		if r.Watch == 0 && r.WatchAlert == "" {
 			return false
 		}
 		r.Watch, r.WatchAlert = 0, id
 		return true
-	}) {
-		return nil
-	}
-	s.sosKick()
-	a := s.sosAlertAs(id, owner, "forced", 0, nil)
-	return &a
+	}, sosAlert{ID: id, From: owner, Kind: "forced", At: time.Now().Unix()})
 }
 
 // sosKick wakes the phones' waits: whether they send positions changed.
@@ -1182,13 +1261,14 @@ func (s *Server) apiSos(w http.ResponseWriter, r *http.Request) {
 			pos = &p
 		}
 		a := s.sosWatchFire(user, 0, pos)
-		// The timer got there first: its alert (the pushes may still be going).
-		for i := 0; a == nil && i < 50; i++ {
+		// The timer got there first: its alert, once its pushes are done (it
+		// is kept before they go: pending, it would read "nobody reached").
+		for i := 0; (a == nil || a.pending()) && i < 50; i++ {
 			id := s.sos.Get(user).WatchAlert
 			if id == "" {
 				break
 			}
-			if a = s.sos.alertFor(id, user); a == nil {
+			if a = s.sos.alertFor(id, user); a == nil || a.pending() {
 				time.Sleep(100 * time.Millisecond)
 			}
 		}

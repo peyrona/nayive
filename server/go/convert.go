@@ -45,6 +45,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -555,18 +556,38 @@ func (p probeInfo) audioCopyable() bool {
 	return true
 }
 
+// convertFormats are the only demuxers ffprobe and ffmpeg may use (S3-01):
+// those of convertExts, plus mov for the finished mp4. They pick the demuxer
+// by what a file holds, not by its name: an ".avi" that is an HLS playlist
+// naming another user's video by its path was copied into the uploader's
+// Drive. These read only the file itself.
+const convertFormats = "avi,asf,flv,mpeg,mpegts,mpegvideo,mov,matroska,rm,ogg"
+
+// convertFormat: ffprobe's format_name ("mov,mp4,m4a,3gp,3g2,mj2") is one of
+// convertFormats - any of its names, as ffmpeg's own whitelist check does.
+func convertFormat(name string) bool {
+	allowed := strings.Split(convertFormats, ",")
+	for _, n := range strings.Split(name, ",") {
+		if n != "" && slices.Contains(allowed, n) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Converter) probe(ctx context.Context, abs string) (probeInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, convertProbeCap)
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, c.ffprobe, "-v", "error",
-		"-protocol_whitelist", "file",
-		"-show_entries", "format=duration:stream=codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+		"-protocol_whitelist", "file", "-format_whitelist", convertFormats,
+		"-show_entries", "format=format_name,duration:stream=codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
 		"-of", "json", "file:"+abs).Output()
 	if err != nil {
 		return probeInfo{}, err
 	}
 	var doc struct {
 		Format struct {
+			Name     string `json:"format_name"`
 			Duration string `json:"duration"`
 		} `json:"format"`
 		Streams []struct {
@@ -580,6 +601,9 @@ func (c *Converter) probe(ctx context.Context, abs string) (probeInfo, error) {
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return probeInfo{}, err
+	}
+	if !convertFormat(doc.Format.Name) {
+		return probeInfo{}, fmt.Errorf("not a video format converted here: %q", doc.Format.Name)
 	}
 	var p probeInfo
 	p.duration, _ = strconv.ParseFloat(doc.Format.Duration, 64)
@@ -597,7 +621,8 @@ func (c *Converter) probe(ctx context.Context, abs string) (probeInfo, error) {
 // ffmpegArgs is the whole command line after "ffmpeg".
 //
 //   - "file:" in front of both paths: a name with a ":" can never be read as a
-//     protocol, and -protocol_whitelist stops the input pulling in URLs.
+//     protocol, and -protocol_whitelist stops the input pulling in URLs;
+//     -format_whitelist stops it pulling in other files (S3-01).
 //   - 0:V:0 is the first REAL video stream (capital V skips a cover picture);
 //     0:a? is every audio track - his films carry two languages - and the "?"
 //     lets a silent video through.
@@ -607,7 +632,7 @@ func (c *Converter) probe(ctx context.Context, abs string) (probeInfo, error) {
 //     4:2:0 H.264 needs; every normal video passes through unchanged.
 func ffmpegArgs(src, dst string, p probeInfo) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error",
-		"-protocol_whitelist", "file,pipe",
+		"-protocol_whitelist", "file,pipe", "-format_whitelist", convertFormats,
 		"-i", "file:" + src,
 		"-map", "0:V:0", "-map", "0:a?"}
 	if p.videoCopyable() {

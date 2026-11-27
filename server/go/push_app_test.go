@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 const chromeInPhone = "https://fcm.googleapis.com/fcm/send/the-phones-chrome"
@@ -126,6 +127,79 @@ func TestPushThroughTheApp(t *testing.T) {
 	}
 	if subs := srv.users.PushTargets("ana"); len(subs) != 2 || strings.HasPrefix(subs[1].Endpoint, appEndpoint) {
 		t.Fatalf("after revoke: %+v", subs)
+	}
+}
+
+// TestPushAppNotSeenLately (S6-02, N1-04): a phone seen lately stands in for
+// its Chrome. One not seen for a while (its app may be dead) keeps its notes
+// AND its Chrome gets web push too; one not seen for appNotesStale, its Chrome
+// alone. A wait with notif=0 (the app cannot show notes): its Chrome alone;
+// a wait without it (older APKs) is as before.
+func TestPushAppNotSeenLately(t *testing.T) {
+	shortHold(t)
+	srv, ts, client := newTestServer(t)
+	base := ts.URL
+	signIn(t, client, base, "ana", "abc")
+	var enrolled struct{ ID string }
+	jsonCall(t, client, "POST", base+"/api/device/enrol",
+		`{"t":"`+phoneToken+`","name":"Pixel","endpoint":"`+chromeInPhone+`"}`, 200, &enrolled)
+	id := enrolled.ID
+	chrome := testSub(t, chromeInPhone)
+	srv.users.AddPushSub("ana", chrome.Endpoint, chrome.Keys.P256dh, chrome.Keys.Auth, "fr", "", nil)
+
+	targets := func() (app, web bool, lang string) {
+		for _, s := range srv.users.PushTargets("ana") {
+			switch s.Endpoint {
+			case appEndpoint + id:
+				app, lang = true, s.Lang
+			case chromeInPhone:
+				web = true
+			}
+		}
+		return
+	}
+	seenAgo := func(d time.Duration) {
+		at := time.Now().Add(-d).Unix()
+		srv.devices.mu.Lock()
+		defer srv.devices.mu.Unlock()
+		for i := range srv.devices.rows {
+			if srv.devices.rows[i].ID == id {
+				srv.devices.rows[i].Seen = at
+			}
+		}
+		srv.devices.seen[id] = at
+	}
+	wait := func(query string) {
+		req, _ := http.NewRequest("GET", base+"/api/device/wait?v=x&tz=Europe/Lisbon&lang=pt"+query, nil)
+		req.Header.Set(deviceHeader, phoneToken)
+		req.Header.Set("X-Nayive-App", "6")
+		resp, err := anonymous().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readBody(t, resp)
+	}
+
+	wait("")
+	if app, web, _ := targets(); !app || web {
+		t.Fatalf("seen just now: app %v, its Chrome %v - want the app alone", app, web)
+	}
+	seenAgo(3 * 24 * time.Hour)
+	if app, web, lang := targets(); !app || !web || lang != "fr" {
+		t.Fatalf("seen 3 days ago: app %v (%s), its Chrome %v - want both, the note in the Chrome's words", app, lang, web)
+	}
+	seenAgo(15 * 24 * time.Hour)
+	if app, web, _ := targets(); app || !web {
+		t.Fatalf("seen 15 days ago: app %v, its Chrome %v - want its Chrome alone", app, web)
+	}
+
+	wait("&notif=0")
+	if app, web, _ := targets(); app || !web {
+		t.Fatalf("notif=0: app %v, its Chrome %v - want its Chrome alone", app, web)
+	}
+	wait("")
+	if app, web, _ := targets(); !app || web {
+		t.Fatalf("a wait without notif=: app %v, its Chrome %v - want the app alone again", app, web)
 	}
 }
 

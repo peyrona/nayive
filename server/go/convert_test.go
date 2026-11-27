@@ -265,6 +265,95 @@ func TestConvertQueueFollowsRename(t *testing.T) {
 	}
 }
 
+// TestConvertRefusesHLSList (S3-01): an ".avi" that is an HLS playlist naming
+// another user's video by its absolute path. ffprobe and ffmpeg pick the
+// demuxer by what a file holds, so without a format whitelist the job copied
+// that video into this user's Drive. Now it fails, the original stays, and no
+// mp4 is left.
+func TestConvertRefusesHLSList(t *testing.T) {
+	needFFmpeg(t)
+	srv, _, _ := newTestServer(t)
+	other := filepath.Join(srv.cfg.HomesDir, "beto", "files")
+	os.MkdirAll(other, 0o755)
+	secret := filepath.Join(other, "secret.ts")
+	if msg, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi",
+		"-i", "testsrc=duration=2:size=64x48:rate=10", "-c:v", "libx264", secret).CombinedOutput(); err != nil {
+		t.Fatalf("making the other user's video: %v\n%s", err, msg)
+	}
+	files := filepath.Join(srv.cfg.HomesDir, "ana", "files")
+	os.MkdirAll(files, 0o755)
+	list := []byte("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n" + secret + "\n#EXT-X-ENDLIST\n")
+	os.WriteFile(filepath.Join(files, "x.avi"), list, 0o644)
+
+	if _, err := srv.convert.probe(context.Background(), filepath.Join(files, "x.avi")); err == nil {
+		t.Error("probe took the HLS list")
+	}
+	if out, err := srv.convert.convert(context.Background(), ConvertJob{User: "ana", Path: "files/x.avi"}); err == nil {
+		t.Fatalf("an HLS list converted, to %q", out)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(files, "x.avi")); !bytes.Equal(raw, list) {
+		t.Error("the original was touched")
+	}
+	if _, err := os.Stat(filepath.Join(files, "x.mp4")); !os.IsNotExist(err) {
+		t.Error("an mp4 was made from another user's video")
+	}
+}
+
+// TestConvertEveryContainer (S3-01): with the format whitelist, a small video
+// in each container of convertExts still converts to a proven mp4.
+func TestConvertEveryContainer(t *testing.T) {
+	needFFmpeg(t)
+	srv, _, _ := newTestServer(t)
+	files := filepath.Join(srv.cfg.HomesDir, "ana", "files")
+	os.MkdirAll(files, 0o755)
+	// ext -> the codecs (and muxer) that make a typical file of that kind
+	rows := map[string][]string{
+		".avi":  {"-c:v", "mpeg4", "-c:a", "mp2"},
+		".divx": {"-c:v", "mpeg4", "-c:a", "mp2", "-f", "avi"},
+		".wmv":  {"-c:v", "wmv2", "-c:a", "wmav2", "-f", "asf"},
+		".asf":  {"-c:v", "wmv2", "-c:a", "wmav2"},
+		".flv":  {"-c:v", "flv", "-c:a", "aac"},
+		".f4v":  {"-c:v", "libx264", "-c:a", "aac", "-f", "mp4"},
+		".mpg":  {"-c:v", "mpeg2video", "-c:a", "mp2"},
+		".mpeg": {"-c:v", "mpeg2video", "-c:a", "mp2", "-f", "mpeg"},
+		".vob":  {"-c:v", "mpeg2video", "-c:a", "mp2", "-f", "vob"},
+		".ts":   {"-c:v", "libx264", "-c:a", "aac"},
+		".m2ts": {"-c:v", "libx264", "-c:a", "aac", "-f", "mpegts", "-mpegts_m2ts_mode", "1"},
+		".mts":  {"-c:v", "libx264", "-c:a", "aac", "-f", "mpegts", "-mpegts_m2ts_mode", "1"},
+		".3gp":  {"-c:v", "libx264", "-c:a", "aac"},
+		".rm":   {"-c:v", "rv10", "-c:a", "ac3", "-f", "rm"},
+		".rmvb": {"-c:v", "rv10", "-c:a", "ac3", "-f", "rm"},
+		".ogm":  {"-c:v", "libtheora", "-c:a", "libvorbis", "-f", "ogg"},
+		".mkv":  {"-c:v", "libx264", "-c:a", "aac"},
+		".mov":  {"-c:v", "libx264", "-c:a", "aac"},
+	}
+	for ext := range convertExts {
+		if rows[ext] == nil {
+			t.Errorf("%s is in convertExts but not in this test", ext)
+		}
+	}
+	for ext, codecs := range rows {
+		t.Run(ext, func(t *testing.T) {
+			name := "v" + strings.TrimPrefix(ext, ".") + ext
+			src := filepath.Join(files, name)
+			args := append([]string{"-v", "error", "-y",
+				"-f", "lavfi", "-i", "testsrc=duration=2:size=64x48:rate=10",
+				"-f", "lavfi", "-i", "sine=duration=2"}, codecs...)
+			if msg, err := exec.Command("ffmpeg", append(args, src)...).CombinedOutput(); err != nil {
+				t.Skipf("this ffmpeg cannot make a %s sample (an encoder missing?): %v %s", ext, err, msg)
+			}
+			out, err := srv.convert.convert(context.Background(), ConvertJob{User: "ana", Path: "files/" + name})
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			p, err := srv.convert.probe(context.Background(), filepath.Join(srv.cfg.HomesDir, "ana", filepath.FromSlash(out)))
+			if err != nil || !p.hasVideo || p.duration < 1.5 {
+				t.Fatalf("mp4 %q = %+v %v, want video, ~2 s", out, p, err)
+			}
+		})
+	}
+}
+
 func TestConvertibleAndTempNames(t *testing.T) {
 	for name, want := range map[string]bool{
 		"a.avi": true, "B.AVI": true, "c.mkv": true, "d.MOV": true, "e.wmv": true,
