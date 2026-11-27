@@ -30,7 +30,7 @@
  */
 
 /* @generated:cache-version */
-var CACHE_VERSION = "nayive-3a78d202de13";
+var CACHE_VERSION = "nayive-782d404f9050";
 /* @end */
 
 /* @generated:precache */

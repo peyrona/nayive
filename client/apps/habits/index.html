@@ -944,7 +944,7 @@
 
             $( 'archiveBtn' ).hidden = ! h;
             $( 'archiveBtn' ).textContent = h && h.archived ? T( 'habits.restore' ) : T( 'habits.archive' );
-            $( 'deleteBtn' ).hidden = ! ( h && h.archived );
+            $( 'deleteBtn' ).hidden = ! h;
 
             document.getElementById( 'habitSheetBackdrop' ).showModal();
             if( ! h ) setTimeout( function() { $( 'nameInput' ).focus(); }, 60 );
@@ -1073,9 +1073,9 @@
             } } );
         }
 
-        // The bin sits inside the sheet (a dialog already), and only on an archived
-        // habit: no question, it goes at once, and the Undo puts it back, history
-        // and all, at its place in the list.
+        // The bin sits inside the sheet (a dialog already), beside Archive on any
+        // habit being edited: no question, it goes at once, and the Undo puts it
+        // back, history and all, at its place in the list.
         function deleteHabit()
         {
             if( ! hs || ! hs.h || ! canEdit() ) return;
