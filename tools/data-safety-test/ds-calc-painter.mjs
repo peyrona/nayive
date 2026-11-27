@@ -60,6 +60,10 @@ try
     ok( !! saved, "the autosave wrote the painted cells to the file" );
     const sheet = saved ? unzipText( saved, "xl/worksheets/sheet1.xml" ) : "";
     ok( /<c r="C3"[^>]*\bs="[1-9]/.test( sheet ) && /<c r="D4"[^>]*\bs="[1-9]/.test( sheet ), "C3 and D4 carry a style in the file", sheet.slice( 0, 600 ) );
+    // The file is on disk the moment the server writes it, BEFORE the page has
+    // the answer: leaving then asks "Leave site?". The page must say saved first.
+    ok( await c.until( "document.getElementById( 'savedAt' ).dataset.state === 'saved'" ), "the page says saved",
+        await c.evaluate( "document.getElementById( 'savedAt' ).dataset.state" ) );
 
     // Opened again: the look is still there.
     ok( await openSheet(), "paint.xlsx opens again" );

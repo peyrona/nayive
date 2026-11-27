@@ -209,31 +209,44 @@ export async function browser( s, { user, password, mouse = false, lang = "en", 
 }
 
 // Waits for a CONDITION, never a fixed time. Returns true / false.
+// `expr` may give a promise: its VALUE is what counts, not the promise.
 export async function until( c, expr, ms = 15000 )
 {
     const end = Date.now() + ms;
     while( Date.now() < end )
     {
-        try { if( await c.evaluate( "!!(" + expr + ")" ) ) return true; } catch {}
+        try { if( await c.evaluate( "( async () => !! ( await ( " + expr + " ) ) )()" ) ) return true; } catch {}
         await sleep( 100 );
     }
     return false;
 }
 
 // The same wait for a condition in THIS process (a file on disk, most often):
-// true once fn() is truthy, false after `ms`.
+// true once fn() is truthy, false after `ms`. fn may be async: its value counts.
 export async function disk( fn, ms = 15000 )
 {
     const end = Date.now() + ms;
-    while( Date.now() < end ) { try { if( fn() ) return true; } catch {} await sleep( 100 ); }
+    while( Date.now() < end ) { try { if( await fn() ) return true; } catch {} await sleep( 100 ); }
     return false;
 }
 
 // Navigates and waits for THAT page (the old document answers "complete"
 // before the new one starts, so the path is checked too).
+// A page that asks "Leave site?" (a save still on its way) holds the
+// navigation - and Page.navigate's answer - until someone answers, and nobody
+// would: after 30 s that is a FAIL, the page is told to stay, false.
 export async function open( c, url, wantPath )
 {
-    await c.send( "Page.navigate", { url } );
+    let t;
+    const went = await Promise.race( [ c.send( "Page.navigate", { url } ).then( () => true ),
+                                       new Promise( r => { t = setTimeout( () => r( false ), 30000 ); } ) ] );
+    clearTimeout( t );
+    if( ! went )
+    {
+        ok( false, "open " + wantPath + ": the page did not let go in 30 s (it asked \"Leave site?\" - a save still on its way?)" );
+        await c.send( "Page.handleJavaScriptDialog", { accept: false } );
+        return false;
+    }
     const okd = await until( c, `location.pathname === ${JSON.stringify( wantPath )} && document.readyState === 'complete'`, 20000 );
     if( okd ) await c.evaluate( TOASTS ).catch( () => {} );
     return okd;

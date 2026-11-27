@@ -30,6 +30,7 @@ if( ! filter.length )
                          { cwd: path.join( REPO, "server/go" ), stdio: "inherit", env: { ...process.env } } );
     results.push( [ "go TestDS_*", g.status === 0 ] );
 }
+else console.log( "== Go: SKIPPED (a filter was given)" );
 
 if( ! goOnly )
 {
@@ -45,6 +46,14 @@ if( ! goOnly )
 }
 
 console.log( "\n== data-safety suite" );
+if( filter.length ) console.log( "  SKIP go TestDS_* (a filter was given)" );
+// Nothing ran (a filter that matches no test, `--go-only` with a filter):
+// that is no proof of anything, never "ALL GREEN".
+if( ! results.length )
+{
+    console.log( "NOTHING RAN: " + ( goOnly ? "--go-only with a filter (a filter skips Go)" : "no test matches " + JSON.stringify( filter.join( " " ) ) ) );
+    process.exit( 1 );
+}
 for( const [ name, good ] of results ) console.log( ( good ? "  ok   " : "  FAIL " ) + name );
 const bad = results.filter( r => ! r[ 1 ] ).length;
 console.log( bad ? `${bad} FAILED` : "ALL GREEN" );

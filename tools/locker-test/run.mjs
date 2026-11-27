@@ -147,5 +147,6 @@ try
     ok( errs.length === 0, "no exceptions: " + errs.join( " / " ) );
 }
 catch( e ) { console.log( "CRASH", e ); fails++; }
-finally { br.kill(); }
+finally { await br.kill(); }
 console.log( fails ? fails + " FAILED" : "ALL OK" );
+process.exit( fails ? 1 : 0 );
