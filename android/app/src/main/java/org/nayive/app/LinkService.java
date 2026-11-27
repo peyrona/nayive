@@ -337,6 +337,7 @@ public class LinkService extends Service {
     // ------------------------------------------------------------------
 
     private JSONObject lastState;   // main thread
+    private int lastBadge = 1;      // main thread: the unread count of the answer before (1: a first 0 counts as a drop)
 
     private void apply(JSONObject s) {
         lastState = s;
@@ -361,7 +362,13 @@ public class LinkService extends Service {
 
         int badge = s.optInt("badge", 0);
         Notes.pending(this, badge);
-        if (badge == 0 && s.has("badge")) Notes.clearChat(this);
+        // Only when the count DROPS to 0 (read on another device) - not at every
+        // answer that says 0: a computer showing that chat reads a message as
+        // it arrives, and the note for it must stay here, as on an iPhone.
+        if (s.has("badge")) {
+            if (badge == 0 && lastBadge > 0) Notes.clearChat(this);
+            lastBadge = badge;
+        }
         showNotes(s.optJSONArray("notes"));
 
         // "Upload new photos and videos": when it was switched on, 0 = off.

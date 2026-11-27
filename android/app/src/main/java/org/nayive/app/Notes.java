@@ -235,12 +235,16 @@ final class Notes {
         Ringer.startSos(c, tag);
     }
 
-    /** Nothing unread any more: the chat notes go too (read on another device). */
+    /** A chat note this young stays: its message was read elsewhere as it arrived (a computer showing that chat). */
+    private static final long CHAT_FRESH_MS = 30_000;
+
+    /** Nothing unread any more: the chat notes go too (read on another device) - but the ones just shown. */
     static void clearChat(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
+        long old = System.currentTimeMillis() - CHAT_FRESH_MS;
         for (android.service.notification.StatusBarNotification s : nm.getActiveNotifications()) {
             String tag = s.getTag();
-            if (s.getId() == NOTE && tag != null && tag.startsWith("chat-")) nm.cancel(tag, NOTE);
+            if (s.getId() == NOTE && tag != null && tag.startsWith("chat-") && s.getPostTime() < old) nm.cancel(tag, NOTE);
         }
     }
 
