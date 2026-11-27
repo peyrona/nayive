@@ -26,6 +26,9 @@ deploy.local.sh
 # domain, real names, QR codes): scrub them before this line is ever removed.
 /docs/
 
+# Audit reports - kept local only.
+/auditoria/
+
 # VPS backup script + systemd units - kept local only.
 /server/backup/
 
