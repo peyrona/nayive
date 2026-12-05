@@ -180,6 +180,7 @@ html.is-windowed .route-panel .trip-panel { min-height: 100%; border-radius: 0; 
 .stage-daterow-right .btn { width: 28px; height: 28px; }
 .stage-daterow-right .stage-weather { margin-left: 4px; }
 .stage-notes { font-size: 0.82rem; color: var(--text-dim); margin: 6px 0 8px; line-height: 1.4; white-space: pre-line; }
+.stage-notes a { color: var(--accent); overflow-wrap: anywhere; }
 .stage-docs { margin-top: 8px; }
 
 /* Dialogs are Ayni's dialog.panel; .field / inputs from app.css. */

@@ -304,8 +304,7 @@ function buildTripPrintDoc( trip )
                 [ T( 'trips.arrival' ),     arrTxt ],
                 [ T( 'trips.currency' ),      cur.code + ( cur.matched ? '' : ' ' + T( 'trips.curGuess' ) ) ],
                 [ T( 'trips.weather' ), stagePrintWeather( st ) ],
-                [ T( 'trips.lodging' ), st.accommodation && st.accommodation.trim() ? st.accommodation.trim() : '' ],
-                [ Ayni.t( 'ui.notes' ),       st.notes && st.notes.trim() ? st.notes.trim() : '' ],
+                [ Ayni.t( 'ui.notes' ),       stageNotesText( st ) ],
                 [ T( 'trips.documents' ),  String( stDocs.length ) ]
             ] ) );
 

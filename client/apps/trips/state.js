@@ -37,7 +37,6 @@ const ICON_TRASH      = '<use href="#i-trash"/>';
 const ICON_CHECK      = '<use href="#i-check-2"/>';
 const ICON_X          = '<use href="#i-x-thin"/>';
 const ICON_PIN        = '<use href="#i-pin-2"/>';
-const ICON_HOUSE      = '<use href="#i-house"/>';
 const ICON_CALENDAR   = '<use href="#i-calendar-plain"/>';
 const ICON_CLOCK      = '<use href="#i-recent"/>';
 const ICON_MAP        = '<use href="#i-map-2"/>';

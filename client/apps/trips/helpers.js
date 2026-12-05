@@ -104,3 +104,38 @@ function addDaysIso( sIso, n )
     d.setDate( d.getDate() + n );
     return Ayni.dates.iso( d );
 }
+
+// A stage's notes as shown and edited. Stages written before the Lodging
+// field was dropped (2026-12) may still carry `accommodation`: it reads as
+// the first lines of the notes, and moves there for good on the next save
+// of that stage (openEditStage).
+function stageNotesText( st )
+{
+    const acc   = ( st && st.accommodation || '' ).trim();
+    const notes = ( st && st.notes || '' ).trim();
+    return acc && notes ? acc + '\n\n' + notes : ( acc || notes );
+}
+
+// Fills `el` with `text`, every http(s) address in it a link that opens in a
+// new tab. Plain text nodes only: nothing in the notes is read as HTML.
+function fillLinkedText( el, text )
+{
+    const re = /https?:\/\/[^\s<>"]+/g;
+    let at = 0, m;
+
+    while( ( m = re.exec( text ) ) )
+    {
+        const url = m[0].replace( /[.,;:!?)\]]+$/, '' );   // a sentence's end is not part of the address
+        if( m.index > at ) el.appendChild( document.createTextNode( text.slice( at, m.index ) ) );
+        const a = document.createElement( 'a' );
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = url;
+        el.appendChild( a );
+        at = m.index + url.length;
+        re.lastIndex = at;
+    }
+
+    if( at < text.length ) el.appendChild( document.createTextNode( text.slice( at ) ) );
+}

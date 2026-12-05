@@ -365,7 +365,7 @@ function openAddStage()
     // geocoder gave a definite no-match and there is no point asking again. Seeding
     // null here left a stage saved before its lookup returned - or saved offline -
     // without a pin forever. JSON.stringify drops undefined keys, so it persists as absent.
-    stageDraft = { id: null, location: '', startDate: '', startTime: '', endDate: '', endTime: '', transport: 'other', tz: null, tzLabel: '', tzStatus: 'idle', lat: undefined, lon: undefined, accommodation: '', notes: '', enabled: true, documents: [] };
+    stageDraft = { id: null, location: '', startDate: '', startTime: '', endDate: '', endTime: '', transport: 'other', tz: null, tzLabel: '', tzStatus: 'idle', lat: undefined, lon: undefined, notes: '', enabled: true, documents: [] };
     stageOpen  = null;
     stopStageTzLookup();
     stageGeoFor = '';
@@ -393,6 +393,12 @@ function openEditStage( stageId )
         tzLabel: st.tzLabel || st.tz || '',
         documents: ( st.documents || [] ).map( function( d ) { return { ...d }; } )
     };
+    // An old Lodging text joins the notes; saving the stage writes it there.
+    if( 'accommodation' in stageDraft )
+    {
+        stageDraft.notes = stageNotesText( st );
+        delete stageDraft.accommodation;
+    }
     stageOpen = JSON.parse( JSON.stringify( st ) );
     stopStageTzLookup();
     stageGeoFor = ( st.location || '' ).trim();   // its saved pin and zone are this text's

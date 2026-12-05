@@ -312,7 +312,6 @@ function renderStageSheet()
     transportRow.appendChild( timeField( T( 'trips.arrival' ), stageDraft.endTime, function( v ) { stageDraft.endTime = v; } ) );
     sheet.appendChild( transportRow );
 
-    sheet.appendChild( textAreaField( T( 'trips.lodging' ), T( 'trips.hotelPh' ), stageDraft.accommodation, function( v ) { stageDraft.accommodation = v; }, 2 ) );
     sheet.appendChild( textAreaField( Ayni.t( 'ui.notes' ), T( 'trips.notesPh' ), stageDraft.notes, function( v ) { stageDraft.notes = v; } ) );
 
     const addDocBtn = document.createElement( 'button' );

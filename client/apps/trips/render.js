@@ -954,7 +954,7 @@ function buildStageItem( trip, st, sViewerTz, bIsLast, hereId )
     });
 
     // A disabled stage shows nothing but grip + title + eye - no dates, weather,
-    // accommodation, notes or documents.
+    // notes or documents.
     if( ! enabled )
     {
         item.appendChild( card );
@@ -990,22 +990,12 @@ function buildStageItem( trip, st, sViewerTz, bIsLast, hereId )
     dtRow.appendChild( dtRight );
     card.appendChild( dtRow );
 
-    if( st.accommodation && st.accommodation.trim() )
-    {
-        const row = document.createElement( 'div' );
-        row.className = 'stage-row';
-        row.appendChild( svgIcon( ICON_HOUSE, 14 ) );
-        const t2 = document.createElement( 'span' );
-        t2.textContent = st.accommodation;
-        row.appendChild( t2 );
-        card.appendChild( row );
-    }
-
-    if( st.notes && st.notes.trim() )
+    const notesTxt = stageNotesText( st );
+    if( notesTxt )
     {
         const notes = document.createElement( 'div' );
         notes.className = 'stage-notes';
-        notes.textContent = st.notes;
+        fillLinkedText( notes, notesTxt );
         card.appendChild( notes );
     }
 
