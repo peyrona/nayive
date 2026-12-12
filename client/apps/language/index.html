@@ -136,6 +136,7 @@
             <!-- TRANSLATOR -->
             <section class="view" id="v-tr" data-i18n-attr="aria-label:language.translator">
                 <input type="file" id="ocr-file" accept="image/*" hidden>
+                <input type="file" id="cam-file" accept="image/*" capture="environment" hidden>
                 <div class="panes">
                     <div class="pane">
                         <div class="pane-box">
@@ -144,6 +145,9 @@
                                 <span class="count" id="count"></span>
                                 <button class="btn sm" type="button" id="clearSrc" hidden data-i18n-attr="data-tip:language.clearText, aria-label:language.clearText">
                                     <span class="icon" data-icon="close"></span>
+                                </button>
+                                <button class="btn sm" type="button" id="cam-btn" hidden data-i18n-attr="data-tip:language.takePhoto, aria-label:language.takePhoto">
+                                    <span class="icon" data-icon="camera" style="--icon:15px"></span>
                                 </button>
                                 <button class="btn sm" type="button" id="ocr-btn" data-i18n-attr="data-tip:language.ocr, aria-label:language.ocr">
                                     <span class="icon" data-icon="ocr" style="--icon:15px"></span>

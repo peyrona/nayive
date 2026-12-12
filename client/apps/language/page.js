@@ -480,6 +480,14 @@ function wire()
     $( 'speak' ).addEventListener( 'click', speak );
     $( 'ocr-btn' ).addEventListener( 'click', () => $( 'ocr-file' ).click() );
     $( 'ocr-file' ).addEventListener( 'change', ( e ) => { onImage( e.target.files && e.target.files[ 0 ] ); e.target.value = ''; } );
+    // Take a photo: a phone's own camera (capture), or the live view on a computer.
+    $( 'cam-btn' ).addEventListener( 'click', () =>
+    {
+        if( AyniPhoto.ownCamera() ) AyniPhoto.camera( ( f ) => { if( f ) onImage( f ); } );
+        else $( 'cam-file' ).click();
+    } );
+    $( 'cam-file' ).addEventListener( 'change', ( e ) => { onImage( e.target.files && e.target.files[ 0 ] ); e.target.value = ''; } );
+    AyniPhoto.cameraWatch( () => { $( 'cam-btn' ).hidden = ! AyniPhoto.canTakePhoto(); } );
     $( 'local' ).addEventListener( 'change', () => tr.setLocalMode( $( 'local' ).checked ) );
     // Enter or the Go magnifier (Ayni: the field is data-enter); its × empties it.
     Ayni.searchField( $( 'q' ).parentElement, { tip: false } );
