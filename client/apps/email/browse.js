@@ -8,7 +8,9 @@
  * writing it. In the wide (split) view a click also shows the mail on the
  * right; clearing the pick (Esc, a click on empty space, the ×) empties the
  * right side again. Opening a mail over the list (a phone, a narrow window)
- * clears the pick: the reader has its own buttons (#actions).
+ * clears the pick: the reader has its own buttons (#actions). On touch a
+ * row swiped left is deleted (in the Trash: restored), swiped right turns
+ * read / not read (Ayni.list swipe: the same actions as the buttons).
  *
  * ONE ACTION LIST (actionList): the header group while something is picked,
  * the menu (right-click, a long press), the keys, and the reader's buttons
@@ -484,6 +486,11 @@
             active:   function () { return S.accounts.length > 0 && E.listShown() && ! E.isComposing(); },
             pickable: function ( id ) { var m = itemOf( id ); return !! m && ( ! S.only || S.only.has( m ) ) && ! E.veiled( m ); },
             drag:     { text: function ( ids ) { var m = itemOf( ids[ 0 ] ); return m ? m.subject || "" : ""; } },
+            // a finger drawn along a row: left deletes (Undo; in the Trash it
+            // restores - never "for good" by a swipe), right marks it read /
+            // not read (not on a draft: nobody reads those)
+            swipe:    { left:  [ "del", "restore" ],
+                        right: function ( id ) { var m = itemOf( id ); return m && E.roleOf( m ) !== "drafts" ? "read" : null; } },
             onSelect: function ( ids )
             {
                 if( ! ids.length )

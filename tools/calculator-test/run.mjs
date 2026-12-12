@@ -3,29 +3,38 @@
 //
 //   node tools/calculator-test/run.mjs
 //
-// The arithmetic, the keypad, the history, the currency mode with the three rate
-// sources answered by fixed rates (no network): the cross-check protocol, offline
+// The arithmetic, the keypad, the history, the currency mode with the six rate
+// sources answered by fixed rates (no network): the cross-check protocol, the
+// approximate rate when no two agree, a failed fetch tried again, offline
 // with kept rates and with none, the narrow layout, the interface language's
 // number format - and Trips' converter button landing in Calculator. Scratch
 // server; the real store/ is never touched.
 import { server, browser, ok, section, done, seed } from "../browser-test/lib.mjs";
 
-// The three sources' answers (1 EUR = …). USD and JPY agree on the 1st pair; GBP
-// only on the 2nd (Frankfurter is off); ARS is not in Frankfurter; BRL never
-// agrees, so it has no rate.
+// The six sources' answers (1 EUR = …). USD and JPY agree on the 1st pair; GBP
+// later (Frankfurter is off); ARS is not in Frankfurter; PEN: er-api and
+// currency-api agree with FloatRates between them (any two count, not only
+// neighbours); BRL never agrees: no verified rate, the median shown as
+// approximate; COP is in FloatRates only. FloatRates and Coinbase send text.
 const SOURCES = [
     [ "frankfurter", { date: "2026-10-27", rates: { USD: 1.08, JPY: 160, GBP: 0.80, CHF: 0.95, BRL: 6 } } ],
     [ "er-api", { result: "success", time_last_update_utc: "Tue, 27 Oct 2026 00:02:31 +0000",
-                  rates: { EUR: 1, USD: 1.08, JPY: 160.2, GBP: 0.85, CHF: 0.95, ARS: 1000, BRL: 7 } } ],
-    [ "currency-api", { date: "2026-10-27", eur: { eur: 1, usd: 1.08, gbp: 0.851, ars: 1001, brl: 8 } } ]
+                  rates: { EUR: 1, USD: 1.08, JPY: 160.2, GBP: 0.85, CHF: 0.95, ARS: 1000, BRL: 7, PEN: 4 } } ],
+    [ "floatrates", { brl: { code: "BRL", rate: "9", date: "Tue, 27 Oct 2026 23:59:00 GMT" }, pen: { code: "PEN", rate: "5" }, cop: { code: "COP", rate: "4000" } } ],
+    [ "currency-api", { date: "2026-10-27", eur: { eur: 1, usd: 1.08, gbp: 0.851, ars: 1001, brl: 8, pen: 4.0078125 } } ],
+    [ "coinbase", { data: { currency: "EUR", rates: { BRL: "10" } } } ],
+    [ "fxratesapi", { success: true, date: "2026-10-27T09:00:00.000Z", rates: { BRL: 11 } } ]
 ];
 // Before any page script: the rate services answer from SOURCES, or fail while
 // localStorage 'test-fx-offline' is set. Every other request goes through.
+// window.fxCalls: the host of every rate request, in order.
 const STUB = `( () => {
     const FIX = ${JSON.stringify( SOURCES )}, real = window.fetch;
+    window.fxCalls = [];
     window.fetch = function( u ) {
         const s = String( u && u.url || u );
         for( const [ k, json ] of FIX ) if( s.includes( k ) ) {
+            window.fxCalls.push( new URL( s ).host );
             if( localStorage.getItem( 'test-fx-offline' ) ) return Promise.reject( new TypeError( 'offline' ) );
             return Promise.resolve( new Response( JSON.stringify( json ), { status: 200, headers: { 'Content-Type': 'application/json' } } ) );
         }
@@ -123,20 +132,32 @@ ok( await txt( "displayTo" ) === "108.00", "EUR → USD", await txt( "displayTo"
 ok( await txt( "fxNote" ) === "1 EUR = 1.08 USD · 2026-10-27", "the note: rate and day", await txt( "fxNote" ) );
 await click( "#fxSwap" );
 ok( await txt( "displayTo" ) === "92.59" && await txt( "fxNote" ) === "1 USD = 0.92593 EUR · 2026-10-27", "⇄ swaps", [ await txt( "displayTo" ), await txt( "fxNote" ) ] );
-const r = await c.evaluate( "[ AyniFx.rate( 'EUR', 'JPY' ), AyniFx.rate( 'EUR', 'GBP' ), AyniFx.rate( 'EUR', 'ARS' ), AyniFx.rate( 'EUR', 'BRL' ) ]" );
+const r = await c.evaluate( "[ AyniFx.rate( 'EUR', 'JPY' ), AyniFx.rate( 'EUR', 'GBP' ), AyniFx.rate( 'EUR', 'ARS' ), AyniFx.rate( 'EUR', 'BRL' ), AyniFx.rate( 'EUR', 'PEN' ), AyniFx.rate( 'EUR', 'COP' ) ]" );
 ok( r[ 0 ] === 160.1, "1st pair agrees: their average (JPY 160.1)", r[ 0 ] );
-ok( r[ 1 ] === 0.8505, "1st pair off, 2nd agrees (GBP 0.8505)", r[ 1 ] );
+ok( r[ 1 ] === 0.8505, "1st pair off, a later one agrees (GBP 0.8505)", r[ 1 ] );
 ok( r[ 2 ] === 1000.5, "a currency only two sources have (ARS 1000.5)", r[ 2 ] );
-ok( r[ 3 ] === null, "no pair agrees: no rate (BRL)", r[ 3 ] );
+ok( r[ 3 ] === null, "no pair agrees: no verified rate (BRL)", r[ 3 ] );
+ok( r[ 4 ] === 4.00390625, "any two sources that agree count, not only neighbours (PEN)", r[ 4 ] );
+ok( r[ 5 ] === null, "one source only: no verified rate (COP)", r[ 5 ] );
+const ap = await c.evaluate( "[ AyniFx.approx( 'EUR', 'BRL' ), AyniFx.approx( 'EUR', 'COP' ), AyniFx.approx( 'EUR', 'USD' ), AyniFx.approx( 'EUR', 'TRY' ) ]" );
+ok( ap[ 0 ] && ap[ 0 ].rate === 8.5 && Math.abs( ap[ 0 ].spread - 5 / 8.5 ) < 1e-12 && ! ap[ 0 ].one, "...BRL approximate: the median of the six, and how far apart", ap[ 0 ] );
+ok( ap[ 1 ] && ap[ 1 ].rate === 4000 && ap[ 1 ].one, "...COP approximate: its one source, marked so", ap[ 1 ] );
+ok( ap[ 2 ] === null && ap[ 3 ] === null, "...none for a verified pair, nor for a currency no source has", ap.slice( 2 ) );
 await pick( "fxFrom", "EUR" ); await pick( "fxTo", "JPY" );
 ok( await txt( "displayTo" ) === "16,010", "JPY has no decimals", await txt( "displayTo" ) );
 await pick( "fxTo", "BRL" );
-ok( await txt( "displayTo" ) === "—" && await txt( "fxNote" ) === "No verified rate for EUR/BRL · 2026-10-27", "BRL: '—' and why", [ await txt( "displayTo" ), await txt( "fxNote" ) ] );
+const brl = [ await txt( "displayTo" ), await txt( "fxNote" ), await c.evaluate( "document.getElementById( 'fxNote' ).classList.contains( 'warn' )" ) ];
+ok( same( brl, [ "850.00", "≈ 1 EUR = 8.5 BRL · approximate: the sources differ by up to 58.8 % · 2026-10-27", true ] ), "BRL: the approximate rate converts, the note says so, in orange", brl );
+ok( await c.evaluate( "( n => n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().height > 20 )( document.getElementById( 'fxNote' ) )" ), "...the long note wraps, not cut" );
+ok( await c.evaluate( "document.getElementById( 'calc' ).getBoundingClientRect().bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth" ),
+    "...and the calculator still fits the screen" );
 await click( "#fxNote" );
 ok( await c.until( "document.getElementById( 'fxCheckBackdrop' ).open" ), "the note opens the rate check" );
-const chk = await c.evaluate( "[ document.querySelectorAll( '#fxCheckBody .fx-source-row' ).length, !! document.querySelector( '#fxCheckBody .warn-box' ) ]" );
-ok( same( chk, [ 3, true ] ), "...with the three sources and the warning", chk );
+const chk = await c.evaluate( "[ document.querySelectorAll( '#fxCheckBody .fx-source-row' ).length, ( document.querySelector( '#fxCheckBody .warn-box' ) || {} ).textContent || '' ]" );
+ok( chk[ 0 ] === 6 && /1 EUR ≈ 8\.5000 BRL/.test( chk[ 1 ] ), "...with the six sources and the warning, which names the approximate rate", chk );
 await click( "#fxCheckBackdrop header [data-close]" );
+await pick( "fxTo", "COP" );
+ok( await txt( "fxNote" ) === "≈ 1 EUR = 4,000 COP · approximate: one source only, not checked · 2026-10-27", "COP: one source only, said so", await txt( "fxNote" ) );
 ok( await c.evaluate( "AyniFx.rate( 'EUR', 'XXX' ) === null && ! /1INCH/.test( localStorage.getItem( 'ayni-fx' ) )" ), "only the offered currencies are kept" );
 
 section( "CURRENCY - OFFLINE" );
@@ -147,6 +168,9 @@ await c.evaluate( "calcPress( [ '5', '0' ] ); true" );
 ok( await c.until( "AyniFx.offline()" ), "the refresh fails" );
 const off = [ await txt( "display" ), await txt( "displayTo" ), await txt( "fxNote" ) ];
 ok( same( off, [ "50", "55.00", "1 EUR = 1.1 USD · 2026-10-20 · offline" ] ), "kept rates still convert, and the note says offline", off );
+const calls = await c.evaluate( "window.fxCalls" );
+ok( calls.filter( h => h === "api.frankfurter.dev" ).length === 2 && calls.includes( "cdn.jsdelivr.net" ) && calls.includes( "latest.currency-api.pages.dev" ),
+    "a failed fetch is tried once more (currency-api on its mirror)", calls );
 await reset( { offline: true, prefs: { mode: "fx", from: "EUR", to: "USD" } } );
 await open();
 await c.evaluate( "calcPress( '7' ); true" );

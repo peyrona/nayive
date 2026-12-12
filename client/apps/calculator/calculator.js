@@ -271,9 +271,22 @@ function render()
 function converted()
 {
     if( error ) return null;
-    const r = AyniFx.convert( current(), from, to );
+    const k = pairRate();
+    const r = k === null ? null : current() * k;
     return r === null || ! isFinite( r ) ? null : tidy( r );
 }
+
+// The verified rate, or the approximate one when no two sources agreed (the
+// note then says so, in orange).
+function pairRate()
+{
+    const k = AyniFx.rate( from, to );
+    if( k !== null ) return k;
+    const a = AyniFx.approx( from, to );
+    return a ? a.rate : null;
+}
+
+function fmtPct( x ) { return ( x * 100 ).toLocaleString( LOCALE, { maximumFractionDigits: 1 } ); }
 
 // The line over the amounts: the rate and its day, or why there is none.
 function noteText()
@@ -283,7 +296,13 @@ function noteText()
 
     const k   = AyniFx.rate( from, to );
     const off = AyniFx.offline() ? ' · ' + T( 'calculator.fxOffline' ) : '';
-    if( k === null )  return TF( 'calculator.fxNoRate', { pair: from + '/' + to } ) + ' · ' + day + off;
+    if( k === null )
+    {
+        const a = AyniFx.approx( from, to );
+        if( ! a ) return TF( 'calculator.fxNoRate', { pair: from + '/' + to } ) + ' · ' + day + off;
+        return '≈ 1 ' + from + ' = ' + fmtRate( a.rate ) + ' ' + to + ' · '
+             + ( a.one ? T( 'calculator.fxApproxOne' ) : TF( 'calculator.fxApprox', { pct: fmtPct( a.spread ) } ) ) + ' · ' + day + off;
+    }
     if( from === to ) return TF( 'calculator.fxRatesOf', { date: day } ) + off;
     return '1 ' + from + ' = ' + fmtRate( k ) + ' ' + to + ' · ' + day + off;
 }
@@ -391,10 +410,10 @@ function renderCheck()
         }
         else
         {
-            const last = lookup.compared[ lookup.compared.length - 1 ];
-            kids.push( h( 'p', { class: 'warn-box', text: last
-                ? TF( 'calculator.fxUnverified', { tol: AyniFx.toleranceText( last.a.rate, last.b.rate ) } )
-                : T( 'calculator.fxNoSource' ) } ) );
+            const ap = lookup.approx;
+            kids.push( h( 'p', { class: 'warn-box', text: ! ap ? T( 'calculator.fxNoSource' )
+                : ap.n === 1 ? TF( 'calculator.fxOneSource', { rate: ap.rate.toFixed( 4 ), code: code } )
+                : TF( 'calculator.fxUnverified', { tol: AyniFx.toleranceText( ap.rate, ap.rate ), rate: ap.rate.toFixed( 4 ), code: code } ) } ) );
         }
     } );
 

@@ -115,7 +115,7 @@
     text-underline-offset: 3px;
     cursor: pointer;
 }
-.fx-note.warn       { color: var(--warn); }
+.fx-note.warn       { color: var(--warn); white-space: normal; text-align: end; }   /* an approximate rate's why may take two lines: never cut */
 
 .calc:not([data-mode="fx"]) :is(.fx-bar, .fx-guess, .fx-note, .sym, .line.to) { display: none; }
 .calc[data-mode="fx"] .expr                      { display: none; }
