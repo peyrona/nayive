@@ -80,13 +80,14 @@ section( "H6 · A MERGE LANDS WHILE THE STAGE SHEET IS OPEN" );
     await c.evaluate( "openEditStage( 71 ); true" );
     ok( await c.until( "document.getElementById( 'stageSheetBackdrop' ).open" ), "the Roma sheet is open" );
 
-    // The phone uploads a ticket to Roma and sets its hotel.
+    // The phone uploads a ticket to Roma and changes its transport. (Not the
+    // Lodging: no app writes that field since it was dropped, 2026-12-05.)
     await seed( "data/trips/italy-2026/b.pdf", "PHONE-TICKET" );
     const r = await phone.get( F );
     const t = JSON.parse( r.text );
     t.stages[ 0 ].documents.push( { id: 900, name: "b", type: "ticket", kind: "upload", file: "b.pdf" } );
-    t.stages[ 0 ].accommodation = "Hotel Phone";
-    ok( ( await phone.put( F, JSON.stringify( t, null, 2 ), { "If-Unmodified-Since": r.headers.get( "last-modified" ) } ) ).status === 200, "the phone adds a ticket and a hotel to Roma" );
+    t.stages[ 0 ].transport = "flight";
+    ok( ( await phone.put( F, JSON.stringify( t, null, 2 ), { "If-Unmodified-Since": r.headers.get( "last-modified" ) } ) ).status === 200, "the phone adds a ticket to Roma and changes its transport" );
 
     // Back online: the waiting save meets the phone's (412 -> merge) under the open sheet.
     await c.send( "Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 } );
@@ -96,7 +97,7 @@ section( "H6 · A MERGE LANDS WHILE THE STAGE SHEET IS OPEN" );
     await c.evaluate( "saveStage()" );
     ok( await disk( () => json( F ).stages[ 0 ].notes === "pc note" ), "Save: the note is saved" );
     const roma = json( F ).stages[ 0 ];
-    ok( roma.documents.some( x => x.id === 900 ) && roma.accommodation === "Hotel Phone", "...and the phone's ticket and hotel are kept", roma );
+    ok( roma.documents.some( x => x.id === 900 ) && roma.transport === "flight", "...and the phone's ticket and transport are kept", roma );
     ok( onDisk( s, "data/trips/italy-2026/b.pdf" ) === "PHONE-TICKET", "...and its file was not binned" );
     ok( json( F ).stages[ 1 ].enabled === false, "...and the change that waited offline is kept" );
 }
