@@ -1,12 +1,13 @@
 package main
 
 // =============================================================================
-// A photo as a position: the GPS inside a JPEG places its owner on a trip.
+// A photo as a position: the GPS inside a JPEG or HEIC places its owner on a trip.
 // =============================================================================
 //
-// When a user uploads a JPEG into the photo folder of one of their trips (one
-// not switched off in Trips), the position the camera wrote into it joins that
-// trip's positions (positions.go), at the time the POSITION was taken:
+// When a user uploads a JPEG or a HEIC (iPhones, many Android cameras) into
+// the photo folder of one of their trips (one not switched off in Trips), the
+// position the camera wrote into it joins that trip's positions
+// (positions.go), at the time the POSITION was taken:
 //
 //  1. the GPS time stamp - UTC, and the moment of the fix itself;
 //  2. else DateTimeOriginal with its OffsetTimeOriginal;
@@ -29,12 +30,14 @@ import (
 	"time"
 )
 
-func isJPEGName(p string) bool {
+// isPhotoName: a name a photo with a position may have. Which reader runs is
+// decided by the bytes (readPhotoMeta), not by this.
+func isPhotoName(p string) bool {
 	ext := strings.ToLower(filepath.Ext(p))
-	return ext == ".jpg" || ext == ".jpeg"
+	return ext == ".jpg" || ext == ".jpeg" || ext == ".heic" || ext == ".heif"
 }
 
-// photoUploaded is called for every JPEG a user PUTs into their own home.
+// photoUploaded is called for every JPEG or HEIC a user PUTs into their own home.
 // `rel` is its home-relative path ("files/fotos/lisboa/IMG_1.jpg").
 func (s *Server) photoUploaded(user, rel string, target Resolved) {
 	defer traced(s, "photo", 0) // last of all: tests only (chat.go testHook)
@@ -65,7 +68,7 @@ func (s *Server) photoUploaded(user, rel string, target Resolved) {
 		return
 	}
 	defer file.Close()
-	meta, err := readJPEGMeta(file, info.Size())
+	meta, err := readPhotoMeta(file, info.Size())
 	if err != nil || !meta.HasGPS {
 		return
 	}

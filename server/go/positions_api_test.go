@@ -61,6 +61,16 @@ func TestPhotoUploadPlacesOwner(t *testing.T) {
 	if got.Lat != 41.158 || got.Lon != -8.629 || got.Acc != 12 || got.At != fix.Unix() {
 		t.Errorf("stored %+v, want 41.158,-8.629 acc 12 at the fix time", got)
 	}
+
+	// A HEIC (iPhones, many Androids), its meta after the pixels as a Samsung
+	// writes it; then a JPEG named .heic, read by its bytes. Each a little
+	// later, so each is the newest position only if it was read.
+	heicFix := fix.Add(10 * time.Minute)
+	put("files/fotos/porto/samsung.heic", heicWith(jpegTIFF(photo(heicFix)), true, false))
+	waitLatest(t, tripDir, func(l *tripPosition) bool { return l.Source == "photo" && l.At == heicFix.Unix() })
+	namedFix := fix.Add(20 * time.Minute)
+	put("files/fotos/porto/really-a-jpeg.heic", photo(namedFix))
+	waitLatest(t, tripDir, func(l *tripPosition) bool { return l.Source == "photo" && l.At == namedFix.Unix() })
 }
 
 func TestLocationApps(t *testing.T) {

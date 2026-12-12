@@ -64,6 +64,12 @@
 
     C.fileBody = function ( el, m, meta )
     {
+        if( C.isHeicFile( m ) ) heicBody( el, m, meta );
+        else fileCard( el, m, meta );
+    };
+
+    function fileCard( el, m, meta )
+    {
         var f = m.file || {};
         var ext = ( f.ext || ( f.name || "" ).split( "." ).pop() || "" ).slice( 0, 4 );
         var card = h( m.id > 0 ? "a" : "div", { class: "filec", data: { c: "3" },
@@ -75,7 +81,66 @@
         el.appendChild( card );
         if( m.text ) C.textNodes( el, "\n" + m.text );
         el.appendChild( meta( m ) );
+    }
+
+    // A HEIC that came as a file (its sender's browser could not draw it,
+    // so it could not go as a photo): shown as a photo all the same, from a
+    // JPEG copy this device makes of it (C.heicUrl), once its bubble scrolls
+    // into view. It stays a file: Download gives the HEIC itself. One this
+    // device cannot decode falls back to the file card.
+    var heicUrls = new Map();                 // conv + "/" + id -> Promise of an object URL, for the page's life
+
+    C.isHeicFile = function ( m )
+    {
+        return !! m && m.kind === "file" && m.id > 0 && ! m.deleted && !! m.file &&
+               AyniPhoto.heifOk() && AyniPhoto.isHeif( m.file.name || "" );
     };
+
+    C.heicUrl = function ( m )
+    {
+        var key = S.open + "/" + m.id, p = heicUrls.get( key );
+        if( p ) return p;
+        p = fetch( C.mediaUrl( S.open, m.id, true ), { credentials: "same-origin" } )
+            .then( function ( r ) { if( ! r.ok ) throw new Error( "HTTP " + r.status ); return r.blob(); } )
+            .then( function ( b ) { return AyniPhoto.shrinkToJpeg( b, { maxW: PHOTO_MAX, maxH: PHOTO_MAX, quality: 0.85 } ); } )
+            .then( function ( j ) { return URL.createObjectURL( j ); } );
+        heicUrls.set( key, p );
+        // Failed (offline, a file it cannot read): tried again a minute on,
+        // not on every redraw of the chat.
+        p.catch( function () { setTimeout( function () { heicUrls.delete( key ); }, 60000 ); } );
+        return p;
+    };
+
+    function heicBody( el, m, meta )
+    {
+        var conv = S.open;
+        var img  = h( "img", { class: "ph", attrs: { alt: "", decoding: "async" } } );
+        var wrap = h( "div", { class: "ph-wrap" }, img );
+        var cap  = null;
+        img.addEventListener( "click", function ( e ) { e.stopPropagation(); C.openPhoto( m.id ); } );
+        el.classList.add( "photo" );
+        el.appendChild( wrap );
+        if( m.text )
+        {
+            cap = h( "div", { class: "cap" } );
+            C.textNodes( cap, m.text );
+            cap.appendChild( meta( m ) );
+            el.appendChild( cap );
+        }
+        else wrap.appendChild( meta( m, true ) );
+        wrap._draw = function ()
+        {
+            C.heicUrl( m ).then( function ( u ) { img.src = u; }, function ()
+            {
+                if( ! el.isConnected || S.open !== conv ) return;
+                wrap.remove();
+                if( cap ) cap.remove();
+                el.classList.remove( "photo" );
+                fileCard( el, m, meta );
+            } );
+        };
+        if( io ) io.observe( wrap ); else wrap._draw();
+    }
 
     C.locBody = function ( el, m, meta )
     {
@@ -296,7 +361,7 @@
 
     // A picture (a profile's, a group's): from this device, or - the owner,
     // asked first - from their files in Nayive. Resolves a Blob, or null.
-    var IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;   // what a browser can draw (no HEIC)
+    var IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;   // what a browser can draw (a HEIC with Ayni's decoder)
 
     C.pickImage = function ( title )
     {
@@ -498,7 +563,7 @@
         var dims = kind === "photo" ? await measure( blob ) : null;
         // The canvas drops the Exif: put the original's back - its date, and
         // its position (his call: the photo keeps its GPS; Photos maps it).
-        if( kind === "photo" && dims && AyniPhoto.copyExif && AyniPhoto.isJpeg( file ) )
+        if( kind === "photo" && dims && AyniPhoto.copyExif && ( AyniPhoto.isJpeg( file ) || AyniPhoto.isHeif( file ) ) )
             blob = await AyniPhoto.copyExif( file, blob, dims[ 0 ], dims[ 1 ] );
         if( blob.size > MAX_FILE ) { C.toast( "warn", "chat.tooBig" ); return; }
 
@@ -585,7 +650,8 @@
 
     C.openPhoto = function ( id )
     {
-        var photos = S.order.filter( function ( x ) { var m = S.msgs.get( x ); return x > 0 && m.kind === "photo" && ! m.deleted; } );
+        // A HEIC that came as a file is one of them too (heicBody).
+        var photos = S.order.filter( function ( x ) { var m = S.msgs.get( x ); return x > 0 && ( m.kind === "photo" || C.isHeicFile( m ) ) && ! m.deleted; } );
         var at = photos.indexOf( id );
         if( at < 0 ) return;
         // Ids are per chat: another chat opened under the viewer (a
@@ -622,8 +688,14 @@
         {
             var m = cur();
             if( ! m ) return;
-            img.src = photoUrl( m );
-            if( keepB ) { keepB.hidden = !! m.kept; openB.hidden = ! m.kept; }
+            var heic = m.kind === "file", id = m.id;
+            if( heic )
+            {
+                img.removeAttribute( "src" );
+                C.heicUrl( m ).then( function ( u ) { var now = cur(); if( now && now.id === id ) img.src = u; }, function () {} );
+            }
+            else img.src = photoUrl( m );
+            if( keepB ) { keepB.hidden = heic || !! m.kept; openB.hidden = heic || ! m.kept; editB.hidden = heic; }
             dl.href = C.mediaUrl( S.open, m.id, true );
             dl.setAttribute( "download", ( m.file && m.file.name ) || "foto.jpg" );
             f.title.textContent = C.nameOf( m.from ) + " · " + C.dayLabel( m.at ) + " " + C.time( m.at );

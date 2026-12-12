@@ -1050,6 +1050,7 @@
     //------------------------------------------------------------------------//
     window.AyniPhotoBackend = window.AyniNet;
     window.AyniFabricUrl    = "/nayive/shared/lib/fabric_v7.4.0.min.js";
+    window.AyniHeicUrl      = "/nayive/shared/lib/libheif_v1.23.7/libheif.js";   // AyniPhoto's HEIC decoder (+ libheif.wasm beside it)
 
     // The browser side of an installed app is Ayni's (Ayni.pwa); these are Nayive's.
     Ayni.pwa.config( {

@@ -33,7 +33,23 @@ let   thumbWorkers = 0;
 function thumbable( node )
 {
     return !! node && ! isDir( node ) && ! isLink( node ) && !! node.size && !! node.mtime &&
-           THUMB_EXT.indexOf( typeExt( node ) ) !== -1;
+           ( THUMB_EXT.indexOf( typeExt( node ) ) !== -1 || heicNode( node ) );
+}
+
+// A HEIC / HEIF: most browsers cannot draw one in an <img>, so its
+// thumbnail is made from its bytes, decoded by Ayni (AyniPhoto), and
+// nothing shows until it is there.
+function heicNode( node ) { return AyniPhoto.heifOk() && AyniPhoto.isHeif( node.path ); }
+
+function queueHeic( img, path, node )
+{
+    img.dataset.stage = 'heic';
+    img.removeAttribute( 'src' );
+    const st = thumbState.get( path );
+    if( st === 'pending' || st === 'ok' ) return;      // already being made: its job shows it here too
+    thumbState.set( path, 'pending' );
+    thumbQueue.push( { img: img, path: path, src: node.path } );
+    runThumbQueue();
 }
 
 function canMakeThumb( node ) { return ! NayiveUI.isShared( node.path ) && node.size <= THUMB_MAX; }
@@ -61,8 +77,14 @@ function addThumb( row, node )
 
     // Known to be missing: straight to the picture (it makes the thumbnail).
     const full = st === 'missing' || st === 'pending';
-    img.dataset.stage = full ? 'full' : 'thumb';
-    img.src = full ? AyniNet.fileUrl( node.path ) + '&v=' + node.mtime : thumbUrl( path );
+    const heic = heicNode( node );
+    img.dataset.thumb = path;
+    if( full && heic ) queueHeic( img, path, node );
+    else
+    {
+        img.dataset.stage = full ? 'full' : 'thumb';
+        img.src = full ? AyniNet.fileUrl( node.path ) + '&v=' + node.mtime : thumbUrl( path );
+    }
 
     const giveUp = function()
     {
@@ -76,6 +98,7 @@ function addThumb( row, node )
         {
             if( ! thumbState.has( path ) || thumbState.get( path ) === 'ok' ) thumbState.set( path, 'missing' );
             if( ! make ) { giveUp(); return; }
+            if( heic ) { queueHeic( img, path, node ); return; }
             img.dataset.stage = 'full';
             img.src = AyniNet.fileUrl( node.path ) + '&v=' + node.mtime;
             return;
@@ -108,15 +131,17 @@ function runThumbQueue()
     {
         const job = thumbQueue.shift();
         thumbWorkers++;
-        makeThumb( job.img, job.path ).then( function() { thumbWorkers--; runThumbQueue(); } );
+        makeThumb( job.img, job.path, job.src ).then( function() { thumbWorkers--; runThumbQueue(); } );
     }
 }
 
-async function makeThumb( img, path )
+// `src`: a HEIC's path - the thumbnail is made from its bytes, not from `img`.
+async function makeThumb( img, path, src )
 {
     try
     {
-        const blob = await AyniPhoto.shrinkToJpeg( img, { maxW: THUMB_W, quality: THUMB_Q } );
+        const source = src ? new Blob( [ await AyniNet.readFileBytes( src ) ] ) : img;
+        const blob = await AyniPhoto.shrinkToJpeg( source, { maxW: THUMB_W, quality: THUMB_Q } );
         try { await AyniNet.writeFileBytes( path, blob, { createOnly: true } ); }
         catch( err )
         {
@@ -125,11 +150,22 @@ async function makeThumb( img, path )
         }
         thumbState.set( path, 'ok' );
         if( img.isConnected ) { img.dataset.stage = 'made'; img.src = thumbUrl( path ); }    // let the big picture go
+        // A HEIC's: every tile of it drawn while it was being made.
+        if( src ) document.querySelectorAll( 'img.row-thumb[data-stage="heic"]' ).forEach( function( el )
+        {
+            if( el.dataset.thumb === path ) { el.dataset.stage = 'made'; el.src = thumbUrl( path ); }
+        } );
     }
     catch( _ )
     {
         // Quota full, offline...: not again until the next visit. The tile
-        // keeps the picture it already has.
+        // keeps the picture it already has - a HEIC's, its file-type glyph.
         thumbState.set( path, 'failed' );
+        if( src ) document.querySelectorAll( 'img.row-thumb[data-stage="heic"]' ).forEach( function( el )
+        {
+            if( el.dataset.thumb !== path ) return;
+            if( el.parentNode ) el.parentNode.classList.remove( 'has-thumb' );
+            el.remove();
+        } );
     }
 }

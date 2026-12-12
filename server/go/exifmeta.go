@@ -1,7 +1,7 @@
 package main
 
 // =============================================================================
-// Reading where and when a JPEG was taken, for photo_position.go.
+// Reading where and when a JPEG or a HEIC was taken, for photo_position.go.
 // =============================================================================
 //
 // The companion of exifstrip.go, built on the same walkers (jpegSegments,
@@ -12,6 +12,10 @@ package main
 //	                         N-S / E-W refs, 0x0007 GPSTimeStamp (UTC),
 //	                         0x001D GPSDateStamp, 0x001F GPSHPositioningError
 //	IFD0 0x8769 -> Exif IFD: 0x9003 DateTimeOriginal, 0x9011 OffsetTimeOriginal
+//
+// A HEIC keeps the same TIFF data in its Exif item, found with the box readers
+// of exifstrip_avif.go (only read here, never changed). Its meta box may come
+// after the pixels (a Samsung writes it so): then it is at the end of the file.
 
 import (
 	"bytes"
@@ -52,6 +56,114 @@ func readJPEGMeta(r io.ReaderAt, size int64) (jpegMeta, error) {
 		return errStopWalk
 	})
 	return meta, err
+}
+
+// readPhotoMeta reads a photo's EXIF, choosing the reader by the first bytes,
+// not the name: a JPEG named .heic (some apps send them) is read as a JPEG.
+func readPhotoMeta(r io.ReaderAt, size int64) (jpegMeta, error) {
+	head := make([]byte, 2)
+	if _, err := r.ReadAt(head, 0); err != nil {
+		return jpegMeta{}, errBadImage
+	}
+	if head[0] == 0xFF && head[1] == 0xD8 {
+		return readJPEGMeta(r, size)
+	}
+	return readHEIFMeta(r, size)
+}
+
+// readHEIFMeta reads the first Exif item of the HEIF (HEIC) in r. One without
+// an Exif item is an empty jpegMeta, not an error. Only the top-level meta box
+// counts, and only an Exif item stored as plain bytes of the file (as phones
+// store it); anything else is read as "no Exif".
+func readHEIFMeta(r io.ReaderAt, size int64) (jpegMeta, error) {
+	var meta jpegMeta
+	top, err := isoBoxes(r, 0, size)
+	if err != nil {
+		return meta, err
+	}
+	if len(top) == 0 || top[0].typ != "ftyp" {
+		return meta, errBadImage
+	}
+	ftyp, err := readBox(r, top[0])
+	if err != nil || len(ftyp) < 8 || !isHEIF(ftyp) {
+		return meta, errBadImage
+	}
+	for _, b := range top[1:] {
+		if b.typ != "meta" || b.end-b.body < 4 {
+			continue
+		}
+		children, err := isoBoxes(r, b.body+4, b.end) // FullBox: version+flags
+		if err != nil {
+			return meta, err
+		}
+		var ids []uint32
+		var locs map[uint32][]avifItem
+		for _, c := range children {
+			switch c.typ {
+			case "iinf":
+				data, err := readBox(r, c)
+				if err != nil {
+					return meta, err
+				}
+				exif, _, err := parseIinf(data, c.body)
+				if err != nil {
+					return meta, err
+				}
+				ids = append(ids, exif...)
+			case "iloc":
+				if locs != nil {
+					continue // a second index: the first counts
+				}
+				data, err := readBox(r, c)
+				if err != nil {
+					return meta, err
+				}
+				if locs, err = parseIloc(data); err != nil {
+					return meta, err
+				}
+			}
+		}
+		for _, id := range ids {
+			for _, it := range locs[id] {
+				ext, err := fileExtents(it, size)
+				if err != nil {
+					continue
+				}
+				if tiff, err := heifExifTIFF(r, ext); err == nil {
+					return exifMeta(tiff), nil
+				}
+			}
+		}
+	}
+	return meta, nil
+}
+
+// heifExifTIFF joins an Exif item's extents and answers its TIFF data: the
+// item is a 4-byte offset, then the TIFF data that far on.
+func heifExifTIFF(r io.ReaderAt, ext []span) ([]byte, error) {
+	var total int64
+	for _, e := range ext {
+		total += e.n
+		if total > avifExifMax {
+			return nil, errBadImage
+		}
+	}
+	data := make([]byte, 0, total)
+	for _, e := range ext {
+		part := make([]byte, e.n)
+		if _, err := r.ReadAt(part, e.off); err != nil {
+			return nil, errBadImage
+		}
+		data = append(data, part...)
+	}
+	if len(data) < 4 {
+		return nil, errBadImage
+	}
+	skip := int64(binary.BigEndian.Uint32(data[:4]))
+	if skip > int64(len(data))-4 {
+		return nil, errBadImage
+	}
+	return data[4+skip:], nil
 }
 
 // exifMeta reads the TIFF data of one EXIF block. Whatever is missing or odd is

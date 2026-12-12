@@ -8,11 +8,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
-	"image/jpeg"
+	"hash/crc32"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -315,23 +318,50 @@ func TestPublicTripManifest(t *testing.T) {
 }
 
 func TestPublicPhotos(t *testing.T) {
-	_, base, _, link := makeLink(t)
+	srv, base, _, link := makeLink(t)
 	anon := anonymous()
 	url := base + "/api/public/" + link.Token
+	porto := filepath.Join(srv.cfg.HomesDir, "ana", "files", "fotos", "porto")
 
+	// A photo goes out as it is, its GPS included: sharing is sharing.
 	resp := do(t, anon, "GET", url+"/photo/a.jpg", nil, nil)
 	body := readBody(t, resp)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/jpeg" {
 		t.Fatalf("a.jpg: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if _, err := jpeg.Decode(bytes.NewReader(body)); err != nil {
-		t.Errorf("a.jpg does not decode: %v", err)
+	if disk, _ := os.ReadFile(filepath.Join(porto, "a.jpg")); !bytes.Equal(body, disk) {
+		t.Errorf("a.jpg was not sent as it is (%d bytes, %d on disk)", len(body), len(disk))
 	}
-	if n := binary.LittleEndian.Uint16(exifTIFF(t, body)[testGPSIFD:]); n != 0 {
-		t.Errorf("a.jpg still carries %d GPS entries", n)
+	if n := binary.LittleEndian.Uint16(exifTIFF(t, body)[testGPSIFD:]); n == 0 {
+		t.Error("a.jpg lost its GPS on the way out")
 	}
-	if bytes.Contains(body, []byte("MOTIONPHOTO")) || bytes.Contains(body, []byte("GPSLatitude")) {
-		t.Error("a.jpg carries its position after the image or in XMP")
+
+	// A HEIC: listed once it has a thumbnail (a browser shows that), and sent
+	// as it is. One with no thumbnail yet is not listed.
+	heic := heicWith(jpegTIFF(exifJPEG(t, nil, gpsEntries(41.15, -8.61, time.Now(), 5))), true, false)
+	os.WriteFile(filepath.Join(porto, "h.heic"), heic, 0o644)
+	os.WriteFile(filepath.Join(porto, "sin.heic"), append(append([]byte{}, heic...), heic[:8]...), 0o644)
+	hi, _ := os.Stat(filepath.Join(porto, "h.heic"))
+	os.WriteFile(filepath.Join(srv.cfg.HomesDir, "ana", "data", "photos", "thumbs", thumbName(hi.Size(), hi.ModTime().Unix())),
+		[]byte("HEIC-THUMB"), 0o644)
+	trip, _ := getTrip(t, base, link.Token)
+	var names []string
+	for _, p := range trip.Photos {
+		names = append(names, p.Name)
+		if p.Name == "h.heic" && !p.Thumb {
+			t.Errorf("h.heic listed without its thumbnail: %+v", p)
+		}
+	}
+	if got := strings.Join(names, ","); got != "a.jpg,b.png,h.heic" {
+		t.Errorf("photos %s, want a.jpg,b.png,h.heic (sin.heic has no thumbnail)", got)
+	}
+	resp = do(t, anon, "GET", url+"/photo/h.heic", nil, nil)
+	if got := readBody(t, resp); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/heic" || !bytes.Equal(got, heic) {
+		t.Errorf("photo/h.heic: %d %s, as it is: %v", resp.StatusCode, resp.Header.Get("Content-Type"), bytes.Equal(got, heic))
+	}
+	resp = do(t, anon, "GET", url+"/thumb/h.heic", nil, nil)
+	if got := readBody(t, resp); resp.StatusCode != http.StatusOK || string(got) != "HEIC-THUMB" {
+		t.Errorf("thumb/h.heic: %d %q", resp.StatusCode, got)
 	}
 
 	resp = do(t, anon, "GET", url+"/photo/a.jpg", nil, map[string]string{"Range": "bytes=0-3"})
@@ -493,3 +523,119 @@ func TestJourney(t *testing.T) {
 		}
 	}
 }
+
+// pngSignature starts every PNG.
+var pngSignature = []byte("\x89PNG\r\n\x1a\n")
+
+// pngChunk is one PNG chunk: length, type, data, CRC.
+func pngChunk(typ string, data []byte) []byte {
+	out := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+	out = append(out, typ...)
+	out = append(out, data...)
+	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(append([]byte(typ), data...)))
+}
+
+// gpsPNG is a real 4x4 PNG carrying its position in every text chunk a writer
+// may use - eXIf, tEXt, iTXt (XMP), zTXt - and a tail after IEND.
+func gpsPNG(t *testing.T, exif []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	ihdrEnd := 8 + 12 + 13 // signature, then IHDR (13 bytes of data)
+	var out []byte
+	out = append(out, raw[:ihdrEnd]...)
+	out = append(out, pngChunk("eXIf", exif)...)
+	out = append(out, pngChunk("tEXt", []byte("Comment\x00GPS-TEXT"))...)
+	out = append(out, pngChunk("iTXt", []byte("XML:com.adobe.xmp\x00\x00\x00\x00\x00<x>GPS-XMP</x>"))...)
+	out = append(out, pngChunk("zTXt", []byte("Raw\x00\x00GPS-Z"))...)
+	out = append(out, raw[ihdrEnd:]...)
+	return append(out, "GPS-TAIL"...)
+}
+
+// riffChunk is one WebP chunk: FourCC, little-endian size, data, pad to even.
+func riffChunk(fourcc string, data []byte) []byte {
+	out := append([]byte(fourcc), binary.LittleEndian.AppendUint32(nil, uint32(len(data)))...)
+	out = append(out, data...)
+	if len(data)%2 == 1 {
+		out = append(out, 0)
+	}
+	return out
+}
+
+// gpsWebP is an extended WebP whose VP8X says "EXIF and XMP follow", with both
+// chunks, and a tail after the RIFF.
+func gpsWebP(exif []byte) []byte {
+	vp8x := make([]byte, 10)
+	vp8x[0] = 0x20 | 0x10 | 0x08 | 0x04 // ICC, alpha, EXIF, XMP
+	body := []byte("WEBP")
+	body = append(body, riffChunk("VP8X", vp8x)...)
+	body = append(body, riffChunk("VP8 ", []byte("IMAGE"))...) // odd: padded
+	body = append(body, riffChunk("EXIF", exif)...)
+	body = append(body, riffChunk("XMP ", []byte("<x>GPS-XMP</x>"))...)
+	out := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(len(body)))...)
+	return append(append(out, body...), "GPS-TAIL"...)
+}
+
+// TestPublicPhotosKeepTheirPosition: a public link hands out PNG and WebP (and
+// a JPEG under another name) as they are, their position included - the
+// owner's choice (2026-12-12): sharing a trip is sharing its photos.
+func TestPublicPhotosKeepTheirPosition(t *testing.T) {
+	srv, base, _, link := makeLink(t)
+	dir := filepath.Join(srv.cfg.HomesDir, "ana", "files", "fotos", "porto")
+	jpg, _ := gpsJPEG(t)
+	os.WriteFile(filepath.Join(dir, "g.png"), gpsPNG(t, junkExif), 0o644)
+	os.WriteFile(filepath.Join(dir, "g.webp"), gpsWebP(junkExif), 0o644)
+	os.WriteFile(filepath.Join(dir, "disfraz.png"), jpg, 0o644) // a JPEG by another name
+	url := base + "/api/public/" + link.Token + "/photo/"
+
+	get := func(name string) []byte {
+		t.Helper()
+		resp := do(t, anonymous(), "GET", url+name, nil, nil)
+		body := readBody(t, resp)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: %d", name, resp.StatusCode)
+		}
+		if cl := resp.Header.Get("Content-Length"); cl != strconv.Itoa(len(body)) {
+			t.Errorf("%s: Content-Length %s, body %d", name, cl, len(body))
+		}
+		if disk, _ := os.ReadFile(filepath.Join(dir, name)); !bytes.Equal(body, disk) {
+			t.Errorf("%s was not sent as it is", name)
+		}
+		return body
+	}
+
+	p := get("g.png")
+	resp := do(t, anonymous(), "GET", url+"g.png", nil, map[string]string{"Range": "bytes=8-15"})
+	if part := readBody(t, resp); resp.StatusCode != 206 || !bytes.Equal(part, p[8:16]) {
+		t.Errorf("g.png Range: %d %x", resp.StatusCode, part)
+	}
+	get("g.webp")
+	if n := binary.LittleEndian.Uint16(exifTIFF(t, get("disfraz.png"))[testGPSIFD:]); n == 0 {
+		t.Error("a JPEG named .png lost its GPS on the way out")
+	}
+}
+
+// junkExif is an EXIF chunk with a mark of a position in it (GPS-).
+var junkExif = []byte("MM\x00\x2aGPS-EXIF")
+
+// TestPublicPhotoRenamedTIFFAsItIs: through a public link a photo is sent as
+// it is - nothing is looked into (the owner's choice, 2026-12-12), so a TIFF
+// named .png goes out as the TIFF it is, with its image/png type.
+func TestPublicPhotoRenamedTIFFAsItIs(t *testing.T) {
+	srv, base, _, link := makeLink(t)
+	dir := filepath.Join(srv.cfg.HomesDir, "ana", "files", "fotos", "porto")
+	tiff := []byte("MM\x00\x2a\x00\x00\x00\x08GPS-TIFF")
+	for _, name := range []string{"falso.png", "falso.webp", "falso.jpg"} {
+		os.WriteFile(filepath.Join(dir, name), tiff, 0o644)
+		resp := do(t, anonymous(), "GET", base+"/api/public/"+link.Token+"/photo/"+name, nil, nil)
+		if body := readBody(t, resp); resp.StatusCode != 200 || !bytes.Equal(body, tiff) {
+			t.Errorf("a TIFF named %s = %d %q, want it as it is", name, resp.StatusCode, body)
+		}
+	}
+}
+
+// tinyPNG is a PNG with nothing in it: the signature and IEND.
+var tinyPNG = append(append([]byte(nil), pngSignature...), pngChunk("IEND", nil)...)

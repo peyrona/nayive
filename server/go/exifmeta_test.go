@@ -235,3 +235,78 @@ func TestPhotoTime(t *testing.T) {
 		t.Error("a photo with no time got one")
 	}
 }
+
+// jpegTIFF is the TIFF data of the EXIF block of a JPEG made by exifJPEG.
+func jpegTIFF(jpeg []byte) []byte {
+	n := int(binary.BigEndian.Uint16(jpeg[4:6])) // FFD8 FFE1 <length> "Exif\0\0" TIFF
+	return append([]byte{}, jpeg[12:4+n]...)
+}
+
+// heicWith is a small HEIC whose Exif item holds this TIFF data: the picture
+// item, then the Exif item, both in mdat. metaLast puts the meta box after the
+// pixels, as a Samsung does; the Exif item is then at the end of the file.
+// noExif leaves the Exif item out.
+func heicWith(tiff []byte, metaLast, noExif bool) []byte {
+	picture := []byte("HEVC-PICTURE-BYTES-HEVC-PICTURE")
+	item := append(tbe32(0), tiff...)
+	ftyp := tBox("ftyp", []byte("heic"), tbe32(0), []byte("mif1heic"))
+	mdat := tBox("mdat", picture, item)
+	meta := func(at int) []byte { // at: where mdat's payload starts in the file
+		loc := func(id, off, n int) []byte {
+			return bytes.Join([][]byte{tbe16(id), tbe16(0), tbe16(1), tbe32(off), tbe32(n)}, nil)
+		}
+		infes := [][]byte{tbe16(1), tFullBox("infe", 2, tbe16(1), tbe16(0), []byte("hvc1\x00"))}
+		locs := [][]byte{{0x44, 0}, tbe16(1), loc(1, at, len(picture))}
+		if !noExif {
+			infes[0] = tbe16(2)
+			infes = append(infes, tFullBox("infe", 2, tbe16(2), tbe16(0), []byte("Exif\x00")))
+			locs[1] = tbe16(2)
+			locs = append(locs, loc(2, at+len(picture), len(item)))
+		}
+		hdlr := tFullBox("hdlr", 0, tbe32(0), []byte("pict"), make([]byte, 12), []byte{0})
+		return tFullBox("meta", 0, hdlr, tFullBox("pitm", 0, tbe16(1)),
+			tFullBox("iinf", 0, infes...), tFullBox("iloc", 0, locs...))
+	}
+	if metaLast {
+		return bytes.Join([][]byte{ftyp, mdat, meta(len(ftyp) + 8)}, nil)
+	}
+	m := meta(0)
+	return bytes.Join([][]byte{ftyp, meta(len(ftyp) + len(m) + 8), mdat}, nil)
+}
+
+// TestReadHEIFMeta - a HEIC's position and time, its meta box before or after
+// the pixels; a JPEG named .heic is read as the JPEG it is.
+func TestReadHEIFMeta(t *testing.T) {
+	fix := time.Date(2026, 7, 14, 8, 20, 30, 0, time.UTC)
+	jpeg := exifJPEG(t,
+		[]ifdEntry{asciiEntry(0x9003, "2026:07:14 10:20:30"), asciiEntry(0x9011, "+02:00")},
+		gpsEntries(40.4168, -3.7038, fix, 8))
+	check := func(name string, data []byte) {
+		t.Helper()
+		m, err := readPhotoMeta(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !m.HasGPS || math.Abs(m.Lat-40.4168) > 1e-5 || math.Abs(m.Lon+3.7038) > 1e-5 || m.Acc != 8 {
+			t.Errorf("%s: position %+v", name, m)
+		}
+		if !m.GPSTime.Equal(fix) || m.Taken != "2026:07:14 10:20:30" || m.Offset != "+02:00" {
+			t.Errorf("%s: times %+v", name, m)
+		}
+	}
+	check("meta first", heicWith(jpegTIFF(jpeg), false, false))
+	check("meta last", heicWith(jpegTIFF(jpeg), true, false))
+	check("a JPEG", jpeg)
+
+	none := heicWith(jpegTIFF(jpeg), true, true)
+	if m, err := readPhotoMeta(bytes.NewReader(none), int64(len(none))); err != nil || m.HasGPS || m.Taken != "" {
+		t.Errorf("no Exif item: %+v %v", m, err)
+	}
+	notHEIF := append(tBox("ftyp", []byte("mp42"), tbe32(0), []byte("isom")), tBox("mdat", []byte("x"))...)
+	if _, err := readPhotoMeta(bytes.NewReader(notHEIF), int64(len(notHEIF))); err == nil {
+		t.Error("an MP4 was read as a HEIC")
+	}
+	if _, err := readPhotoMeta(bytes.NewReader([]byte("x")), 1); err == nil {
+		t.Error("one byte was read as a photo")
+	}
+}

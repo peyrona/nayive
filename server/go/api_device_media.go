@@ -667,7 +667,7 @@ func (s *Server) mediaEnd(w http.ResponseWriter, r *http.Request, dev *deviceRow
 	if !ok {
 		return
 	}
-	if isJPEGName(rel) {
+	if isPhotoName(rel) {
 		go s.photoUploaded(dev.Owner, rel, target)
 	}
 	// With `home`'s epoch - the path approved when this request came in, not

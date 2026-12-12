@@ -2416,7 +2416,7 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request, conv string,
 
 // cleanPhoto writes a copy of the JPEG at `path` next to it, cut at the end of
 // the image. keepGPS false (a picture of a person or a group): its position is
-// blanked too, the way a public link does it (exifstrip.go). A file that is
+// blanked too, in place (exifstrip.go). A file that is
 // not a JPEG this can walk is refused.
 func cleanPhoto(path, dir string, keepGPS bool) (string, error) {
 	src, err := os.Open(path)

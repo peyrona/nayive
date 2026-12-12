@@ -49,7 +49,8 @@ function openNode( node )
     if( IMAGE_EDIT.includes( ext ) ) { openDoc( '../image/index.html?file=' + encodeURIComponent( node.path ) ); return true; }
 
     // Any other image: show it in Drive's built-in lightbox viewer (no editing).
-    if( IMAGE_VIEW.includes( ext ) ) { openImageViewer( node.path ); return true; }
+    // A HEIC too, decoded by Ayni where the browser cannot (AyniPhoto).
+    if( IMAGE_VIEW.includes( ext ) || ( AyniPhoto.heifOk() && AyniPhoto.isHeif( node.path ) ) ) { openImageViewer( node.path ); return true; }
 
     // Audio / video: play it in Drive's built-in player (no editing).
     if( VIDEO_VIEW.includes( ext ) ) { openMediaViewer( node.path, 'video' ); return true; }

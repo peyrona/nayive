@@ -151,11 +151,16 @@ function journeyPhotoPopup( trip, photos )
     box.className = 'journey-pop';
     const grid = document.createElement( 'div' );
     grid.className = 'journey-pop-grid';
+    const dir  = ( trip.photosDir || '' ).replace( /\/+$/, '' );
 
     photos.slice( 0, 6 ).forEach( function( p )
     {
         const a = document.createElement( 'a' );
-        a.href   = journeyPhotoUrl( trip, p, 'photo' );
+        // A HEIC opens in Photos' own view, which decodes it: most browsers
+        // cannot show the file itself and would only download it.
+        a.href   = /\.hei[cf]$/i.test( p.name )
+                 ? '../photos/index.html?dir=' + encodeURIComponent( dir ) + '&photo=' + encodeURIComponent( dir + '/' + p.name )
+                 : journeyPhotoUrl( trip, p, 'photo' );
         a.target = '_blank';
         a.rel    = 'noopener';
         a.title  = p.comment || p.name;

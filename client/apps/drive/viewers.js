@@ -7,22 +7,47 @@
 //------------------------------------------------------------------------//
 // BUILT-IN IMAGE VIEWER (lightbox; view only, never handed to an editor)
 
+let viewerSeq = 0;      // the picture on show; a HEIC decoded too late for it is dropped
+let viewerUrl = '';     // the JPEG copy of the HEIC on show, freed when it goes
+
 function openImageViewer( path )
 {
     const name = path.split( '/' ).pop();
     const img  = document.getElementById( 'viewerImg' );
+    const seq  = ++viewerSeq;
+    dropViewerUrl();
 
-    img.src = AyniNet.fileUrl( path );
     img.alt = name;
     document.getElementById( 'viewerName' ).textContent = name;
+    if( AyniPhoto.isHeif( name ) )
+    {
+        // Itself where the browser draws a HEIC (Safari), else a JPEG copy
+        // made here (AyniPhoto.viewable).
+        img.removeAttribute( 'src' );
+        AyniNet.readFileBytes( path ).then( function( b ) { return AyniPhoto.viewable( new Blob( [ b ] ) ); } ).then( function( v )
+        {
+            if( seq !== viewerSeq ) return;
+            viewerUrl = URL.createObjectURL( v );
+            img.src = viewerUrl;
+        } ).catch( function() { if( seq === viewerSeq ) Ayni.toast( 'warn', Ayni.t( 'photos.cantShow' ) + ': ' + name ); } );
+    }
+    else img.src = AyniNet.fileUrl( path );
 
     setBackdrop( 'viewerBackdrop', true );
 }
 
+function dropViewerUrl()
+{
+    if( viewerUrl ) URL.revokeObjectURL( viewerUrl );
+    viewerUrl = '';
+}
+
 function closeImageViewer()
 {
+    viewerSeq++;
     setBackdrop( 'viewerBackdrop', false );
     document.getElementById( 'viewerImg' ).removeAttribute( 'src' );   // free the decoded bitmap
+    dropViewerUrl();
 }
 
 //------------------------------------------------------------------------//

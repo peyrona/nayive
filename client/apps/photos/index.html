@@ -487,7 +487,7 @@
     body:not(.view-list) #grid .tile[aria-selected="true"]::after
     {
         box-shadow: inset 0 0 0 3px var(--accent);
-        background: var(--accent-soft);
+        background: color-mix(in srgb, var(--accent) 20%, transparent);   /* a see-through tint: --accent-soft is opaque and hid the photo */
     }
     body.view-list #grid .tile .pick-tick { position: static; }
     body.view-list #grid .tile:not([aria-selected="true"]) .pick-tick { background: transparent; border-color: var(--text-faint); }
@@ -728,13 +728,19 @@ const SCAN_PATH     = "data/photos/scan-cache.json";
 const IMG_EXT   = [ "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif" ];
 const EDIT_EXT  = [ "jpg", "jpeg", "png", "webp" ];   // formats the photo editor can re-encode
 const EXIF_EXT  = [ "jpg", "jpeg" ];
-const HEIC_EXT  = [ "heic", "heif" ];                  // listed, but only as a "can't show" tile
+// A HEIC / HEIF is a photo like the rest where Ayni's decoder runs (AyniPhoto.heifOk,
+// the same test: ayni-photo.js loads deferred, after this script); elsewhere it is
+// listed as a "can't show" tile. Its thumbnail is made as a video's is.
+const HEIC_EXT  = [ "heic", "heif" ];
+const HEIC_SHOWN = typeof WebAssembly === "object" && typeof Worker === "function" &&
+                   typeof createImageBitmap === "function" && typeof ImageData === "function";
 // Videos a browser plays: listed among the photos with a play mark, played in
 // the lightbox, left out of the slideshow. A .mov added here is also queued
 // for conversion to .mp4 on the server (server/go/convert.go), as Drive does.
 const VIDEO_EXT = [ "mp4", "m4v", "webm", "ogv", "mov" ];
-const SHOW_EXT  = IMG_EXT.concat( VIDEO_EXT );          // what the grid lists
+const SHOW_EXT  = IMG_EXT.concat( HEIC_SHOWN ? HEIC_EXT : [], VIDEO_EXT );   // what the grid lists
 const isVideo   = name => VIDEO_EXT.indexOf( extOf( name ) ) !== -1;
+const isHeic    = name => HEIC_SHOWN && HEIC_EXT.indexOf( extOf( name ) ) !== -1;
 
 /* -------- state -------- */
 const st = {
@@ -855,8 +861,9 @@ function srcFor( p )
 function thumbSrc( p )
 {
     // A video's tile is its thumbnail or nothing (a dark tile with the play
-    // mark): never the video itself in an <img>.
-    if( p.video )
+    // mark): never the video itself in an <img>. A HEIC's too: most browsers
+    // cannot draw one, so its thumbnail is made from its decoded bytes.
+    if( p.video || p.heic )
     {
         const state = p.size && p.mtime ? THUMB_STATE.get( thumbKey( p ) ) : "failed";
         if( state === "missing" || state === "pending" || state === "failed" ) return { src: "", stage: "video" };
@@ -879,7 +886,7 @@ document.addEventListener( "error", e =>
     const img = e.target;
     if( ! ( img instanceof HTMLImageElement ) || ! img.classList.contains( "ph" ) ) return;
     const p = photoById( img.dataset.id );
-    if( img.dataset.stage === "thumb" && p && p.video )
+    if( img.dataset.stage === "thumb" && p && ( p.video || p.heic ) )
     {
         THUMB_STATE.set( thumbKey( p ), "missing" );
         img.dataset.stage = "video";
@@ -904,8 +911,78 @@ document.addEventListener( "error", e =>
         img.src = t.src;
         return;
     }
+    // A HEIC full size (the lightbox, Pase) this browser cannot draw: the
+    // JPEG copy this device makes of it.
+    if( p && p.heic && img.dataset.stage === "full" )
+    {
+        img.dataset.stage = "heic";
+        heicView( p ).then( u => { if( img.isConnected && img.dataset.id === p.id ) img.src = u; },
+                            e => { if( e && e.decode ) heicFailed( p ); else img.style.display = "none"; } );
+        return;
+    }
     img.style.display = "none";                // the photo itself won't load
 }, true );
+
+// The JPEG copies of the HEICs shown full size here, the last few only (a
+// few MB each): photo id -> Promise of an object URL.
+const HEIC_VIEWS = new Map();
+function heicView( p )
+{
+    let v = HEIC_VIEWS.get( p.id );
+    if( v ) { HEIC_VIEWS.delete( p.id ); HEIC_VIEWS.set( p.id, v ); return v; }    // the newest last
+    v = heicBlob( p.localFile || srcFor( p ) )
+        .then( b => AyniPhoto.viewable( b ).catch( () => { throw { decode: true }; } ) )   // not the network: this device cannot decode it
+        .then( b => URL.createObjectURL( b ) );
+    HEIC_VIEWS.set( p.id, v );
+    v.catch( () => HEIC_VIEWS.delete( p.id ) );
+    while( HEIC_VIEWS.size > 4 )
+    {
+        const [ id, old ] = HEIC_VIEWS.entries().next().value;
+        HEIC_VIEWS.delete( id );
+        old.then( u => URL.revokeObjectURL( u ), () => {} );
+    }
+    return v;
+}
+
+// A HEIC this device could not decode (its decoder did not load, a file it
+// cannot read): shown with the "can't show" art, as where no decoder runs.
+// Download and Drive still have it.
+function heicFailed( p )
+{
+    p.heicBad = true;
+    $$( "img.ph" ).forEach( img =>
+    {
+        const sc = img.dataset.id === p.id && img.closest( ".scene" );
+        if( ! sc ) return;
+        sc.classList.add( "no-show-art" );
+        sc.innerHTML = noShowInner();
+    } );
+}
+function noShowInner() { return NO_SHOW_SVG + "<small>" + esc( Ayni.t( "photos.cantShow" ) ) + "</small>"; }
+
+// A HEIC's size in pixels, read from its JPEG copy. A copy is 4096 px a
+// side at most (AyniPhoto.viewable): one that long may be a bigger
+// original made smaller, so it answers null rather than a wrong size.
+function heicPixels( p )
+{
+    return heicView( p ).then( u => new Promise( ( ok, no ) =>
+    {
+        const img = new Image();
+        img.onload  = () => ok( img.naturalWidth && Math.max( img.naturalWidth, img.naturalHeight ) < 4096
+                                ? { w: img.naturalWidth, h: img.naturalHeight } : null );
+        img.onerror = no;
+        img.src = u;
+    } ) );
+}
+
+// A HEIC's bytes: the File just uploaded, or the photo's URL fetched.
+async function heicBlob( source )
+{
+    if( typeof source !== "string" ) return source;
+    const res = await fetch( source );
+    if( ! res.ok ) throw new Error( "HTTP " + res.status );
+    return res.blob();
+}
 
 document.addEventListener( "load", e =>
 {
@@ -946,12 +1023,14 @@ async function makeThumb( p, source )
     try
     {
         const frame = p.video ? await videoFrame( source ) : null;
+        if( p.heic ) source = await heicBlob( source );
         let   blob;
         try { blob = await AyniPhoto.shrinkToJpeg( frame || source, { maxW: THUMB_W, quality: THUMB_Q } ); }
+        catch( err ) { if( p.heic ) heicFailed( p ); throw err; }
         finally { if( frame && frame.close ) frame.close(); }
         await AyniNet.writeFileBytes( thumbPath( p ), blob );
         THUMB_STATE.set( key, "ok" );
-        if( p.video ) showVideoThumb( p );
+        if( p.video || p.heic ) showVideoThumb( p );
     }
     catch( _ )
     {
@@ -987,7 +1066,7 @@ function videoFrame( source )
     } );
 }
 
-// A video's thumbnail is made: its tiles (grid, strip) show it.
+// A video's (or a HEIC's) thumbnail is made: its tiles (grid, strip) show it.
 function showVideoThumb( p )
 {
     const src = AyniNet.fileUrl( thumbPath( p ) ) + "&immutable=1";
@@ -1018,7 +1097,7 @@ async function homeImageKeys()
     const keys = new Set();
     async function part( since, until )
     {
-        const r = await AyniNet.search( { exts: SHOW_EXT, since, until } );
+        const r = await AyniNet.search( { exts: HEIC_SHOWN ? SHOW_EXT : SHOW_EXT.concat( HEIC_EXT ), since, until } );   // HEIC: another device may show them
         if( ! r.truncated )
         {
             ( r.nodes || [] ).forEach( n => { if( n.size && n.mtime ) NayiveMedia.thumbNames( n.size, n.mtime, n.path ).forEach( k => keys.add( k ) ); } );
@@ -1111,6 +1190,7 @@ const PLAY_MARK = '<span class="play-mark" aria-hidden="true">' + Ayni.icon( 'pl
 
 function sceneInner( p, thumb )
 {
+    if( p.heicBad ) return noShowInner();
     // Full size, a video plays in its own player (the lightbox).
     if( p.video && ! thumb )
         return '<video class="ph" controls playsinline preload="metadata" src="' + esc( srcFor( p ) ) + '"'
@@ -1121,7 +1201,7 @@ function sceneInner( p, thumb )
 }
 function sceneHtml( p, thumb )
 {
-    return '<div class="scene is-photo' + ( p.video ? " is-video" : "" ) + '">' + sceneInner( p, thumb ) + '</div>';
+    return '<div class="scene is-photo' + ( p.video ? " is-video" : "" ) + ( p.heicBad ? " no-show-art" : "" ) + '">' + sceneInner( p, thumb ) + '</div>';
 }
 function paintScene( el, p, thumb )
 {
@@ -1129,7 +1209,7 @@ function paintScene( el, p, thumb )
     // Repainted for the same video (the scan, the place names): it plays on.
     const v = el.querySelector( "video.ph" );
     if( v && v.dataset.id === p.id && ! p.bust ) return;
-    el.className     = "scene is-photo" + ( p.video ? " is-video" : "" );
+    el.className     = "scene is-photo" + ( p.video ? " is-video" : "" ) + ( p.heicBad ? " no-show-art" : "" );
     el.style.cssText = "";
     el.innerHTML     = sceneInner( p, thumb );
 }
@@ -1194,7 +1274,7 @@ let uploading = false;       // an upload runs: Upload, the camera and "Upload h
 let sending   = false;       // ...and its PUTs have begun (the dot is "saving")
 async function handleAddPhotos( fileList )
 {
-    const files = Array.from( fileList || [] ).filter( f => f && ( f.type.indexOf( "image/" ) === 0 || f.type.indexOf( "video/" ) === 0 || isVideo( f.name ) ) );
+    const files = Array.from( fileList || [] ).filter( f => f && ( f.type.indexOf( "image/" ) === 0 || f.type.indexOf( "video/" ) === 0 || isVideo( f.name ) || isHeic( f.name ) ) );
     $( "#addInput" ).value = "";
     if( ! files.length || ! DIR ) return;          // no folder picked: nowhere to put them
     if( DEMO ) { Ayni.toast( 'warn', Ayni.t( 'photos.demoNoUpload' ) ); return; }
@@ -1340,7 +1420,7 @@ async function loadFolder( folder, fromNews )
 
     const files = ( ( folder && folder.nodes ) || [] ).filter( n => n.nodes == null );
     const imgs  = files.filter( n => SHOW_EXT.indexOf( extOf( n.path ) ) !== -1 );
-    UNSHOWN = files.filter( n => HEIC_EXT.indexOf( extOf( n.path ) ) !== -1 )
+    UNSHOWN = files.filter( n => ! HEIC_SHOWN && HEIC_EXT.indexOf( extOf( n.path ) ) !== -1 )
                    .map( n => ( { path: n.path, name: baseName( n.path ) } ) )
                    .sort( ( a, b ) => a.name.localeCompare( b.name, Ayni.i18n.lang() ) );
 
@@ -1371,7 +1451,7 @@ async function loadFolder( folder, fromNews )
             id: n.path, path: n.path, name: baseName( n.path ), url: AyniNet.fileUrl( n.path ),
             ts: ts, day: dayOf( ts ), time: timeOf( ts ),
             lat: null, lon: null, place: "", cluster: null,
-            size: n.size || 0, mtime: n.mtime || 0, video: isVideo( n.path ),
+            size: n.size || 0, mtime: n.mtime || 0, video: isVideo( n.path ), heic: isHeic( n.path ),
         };
     } );
     // Same size and same mtime as another photo here: its thumb's name has
@@ -1388,7 +1468,7 @@ async function loadFolder( folder, fromNews )
         const f = PENDING_FILES.get( p.name );
         if( ! f ) continue;
         PENDING_FILES.delete( p.name );
-        if( p.video ) p.localFile = f;           // its thumb comes from a frame of it, when its tile asks
+        if( p.video || p.heic ) p.localFile = f; // its thumb comes from a frame / the decoded HEIC, when its tile asks
         else
         {
             p.localUrl = URL.createObjectURL( f );
@@ -1442,9 +1522,9 @@ async function scanExif()
             if( ts ) { p.ts = ts; p.day = dayOf( ts ); p.time = timeOf( ts ); }
             if( hit.lat != null ) { p.lat = hit.lat; p.lon = hit.lon; }
         }
-        else if( EXIF_EXT.indexOf( extOf( p.name ) ) === -1 )
+        else if( EXIF_EXT.indexOf( extOf( p.name ) ) === -1 && ! p.heic )
         {
-            // Not a JPEG: nothing to read, but record it anyway - the cache is
+            // Not a JPEG nor a HEIC: nothing to read, but record it anyway - the cache is
             // also the registry of every image (its size + mtime) that the
             // thumbnail sweep keeps thumbs for.
             SCAN_CACHE.set( p, { ts: 0, lat: null, lon: null } );
@@ -1545,14 +1625,27 @@ function exifTime( s )
 
 async function exifFor( p )
 {
-    if( EXIF_EXT.indexOf( extOf( p.name ) ) === -1 ) return null;
+    if( EXIF_EXT.indexOf( extOf( p.name ) ) === -1 && ! p.heic ) return null;
     try
     {
         // a JPEG with no Exif still counts as "scanned" - return an empty
         // result (not null) so scanExif() caches it and never re-reads it.
-        return parseJpegExif( await exifHead( p ) ) || { ts: null, dt: "", lat: null, lon: null };
+        return parseJpegExif( await exifBytes( p ) ) || { ts: null, dt: "", lat: null, lon: null };
     }
     catch( _ ) { return null; }
+}
+
+// The bytes parseJpegExif reads: a JPEG's first ones, or a HEIC's Exif as
+// a tiny JPEG (AyniPhoto.heifExif: a few ranges of the file - a Samsung
+// keeps it at the very end).
+async function exifBytes( p )
+{
+    if( ! p.heic ) return exifHead( p );
+    return AyniPhoto.heifExif( async ( o, n ) =>
+    {
+        const b = await AyniNet.fetchBinary( p.url, { headers: { Range: "bytes=" + o + "-" + ( o + n - 1 ) } } );
+        return b.length > n ? b.subarray( o, o + n ) : b;     // a server that sent it all
+    } );
 }
 
 // A JPEG's first bytes, its Exif block in them. 64 KB first: the block (64 KB
@@ -3002,6 +3095,7 @@ function pixelSize( p )
         const img = new Image();
         img.onload  = () => res( img.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : null );
         img.onerror = () => res( null );
+        if( p.heic ) { heicPixels( p ).then( res, () => res( null ) ); return; }
         img.src = p.localUrl || p.url;
     } );
 }
@@ -3019,7 +3113,7 @@ function showInfo( id )
     close.addEventListener( "click", () => d.close() );
     d.place( [ close ] );                       // a lone × goes in the title row
 
-    const jpeg = EXIF_EXT.indexOf( extOf( p.name ) ) !== -1;
+    const jpeg = EXIF_EXT.indexOf( extOf( p.name ) ) !== -1 || !! p.heic;
     let px = undefined, ex = jpeg ? undefined : null;     // undefined: still reading
     const when = ts => dateFmt( "dt", { day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" } ).format( new Date( ts ) );
 
@@ -3064,7 +3158,7 @@ function showInfo( id )
     d.show();
     close.focus();
     pixelSize( p ).then( s => { px = s; paint(); } );
-    if( jpeg ) exifHead( p ).then( b => parseJpegExif( b, true ), () => null ).then( e => { ex = e; paint(); } );
+    if( jpeg ) exifBytes( p ).then( b => parseJpegExif( b, true ), () => null ).then( e => { ex = e; paint(); } );
 }
 
 /* ---------------------------------------------------------------------------

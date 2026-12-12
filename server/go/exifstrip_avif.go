@@ -1,31 +1,21 @@
 package main
 
 // =============================================================================
-// AVIF (and any HEIF): the GPS in its Exif item, as zeros.
+// HEIF (HEIC, AVIF): reading its boxes, to find the Exif item.
 // =============================================================================
 //
-// An AVIF is a row of ISOBMFF boxes: ftyp, then a meta box whose iinf lists
+// A HEIF is a row of ISOBMFF boxes: ftyp, then a meta box whose iinf lists
 // the file's items (the picture, maybe an "Exif" item, maybe an XMP one - a
 // "mime" item of type application/rdf+xml) and whose iloc says where each
-// item's bytes lie in the file. Leaving an item out would move every byte
-// after it and so break iloc; instead, as for a JPEG, the bytes are blanked in
-// place and the file keeps its length:
+// item's bytes lie in the file. readHEIFMeta (exifmeta.go) uses these readers
+// to find where and when a HEIC was taken, for Trips (photo_position.go).
 //
-//   - the Exif item: its GPS IFD, found by the same walk as a JPEG's (gpsSpans),
-//     over the item's bytes joined from all its extents, each run mapped back
-//     to where it lies in the file. IFD0 - the Orientation - stays;
-//   - an XMP item: all of it.
-//
-// REFUSED (an error, so nothing is sent): a brand that is not HEIF, a box that
-// runs past its parent or the file, an infe older than version 2, an iloc
-// field size other than 0/4/8, an Exif or XMP item that is not plain file
-// bytes (construction_method not 0, or data in another file), an extent past
-// the end of the file, an Exif item bigger than avifExifMax or one gpsSpans
-// cannot walk. A picture item stored some other way (a grid in idat) is fine:
-// only the Exif and XMP items are read.
-//
-// Only the top-level meta counts: a sequence (avis) may also carry a moov,
-// which is not looked into.
+// REFUSED (an error): a box that runs past its parent or the file, an infe
+// older than version 2, an iloc field size other than 0/4/8; an Exif item
+// that is not plain file bytes of this file (construction_method not 0, or
+// data in another file) or that has an extent past the end of the file is not
+// read. Only the top-level meta counts: a sequence (avis) may also carry a
+// moov, which is not looked into.
 
 import (
 	"bytes"
@@ -100,34 +90,6 @@ type avifItem struct {
 	extents         []span
 }
 
-// planAVIF works out what cleanReader blanks in the HEIF in r. Nothing is cut.
-func planAVIF(r io.ReaderAt, size int64) (jpegPlan, error) {
-	plan := jpegPlan{end: size}
-	top, err := isoBoxes(r, 0, size)
-	if err != nil {
-		return plan, err
-	}
-	if len(top) == 0 || top[0].typ != "ftyp" {
-		return plan, errBadImage
-	}
-	ftyp, err := readBox(r, top[0])
-	if err != nil || len(ftyp) < 8 || !isHEIF(ftyp) {
-		return plan, errBadImage
-	}
-
-	for _, b := range top[1:] {
-		if b.typ != "meta" {
-			continue
-		}
-		runs, err := avifMeta(r, size, b)
-		if err != nil {
-			return plan, err
-		}
-		plan.blank = append(plan.blank, runs...)
-	}
-	return plan, nil
-}
-
 // isHEIF: the ftyp payload names a HEIF brand, as its major brand or among
 // the compatible ones.
 func isHEIF(ftyp []byte) bool {
@@ -154,69 +116,6 @@ func readBox(r io.ReaderAt, b isoBox) ([]byte, error) {
 	return data, nil
 }
 
-// avifMeta finds the runs to blank for one meta box.
-func avifMeta(r io.ReaderAt, size int64, meta isoBox) ([]span, error) {
-	if meta.end-meta.body < 4 {
-		return nil, errBadImage
-	}
-	children, err := isoBoxes(r, meta.body+4, meta.end) // FullBox: version+flags
-	if err != nil {
-		return nil, err
-	}
-	var exifIDs, xmpIDs []uint32
-	var locs map[uint32][]avifItem
-	for _, c := range children {
-		switch c.typ {
-		case "iinf":
-			data, err := readBox(r, c)
-			if err != nil {
-				return nil, err
-			}
-			e, x, err := parseIinf(data, c.body)
-			if err != nil {
-				return nil, err
-			}
-			exifIDs, xmpIDs = append(exifIDs, e...), append(xmpIDs, x...)
-		case "iloc":
-			if locs != nil {
-				return nil, errBadImage // two indexes: which one counts?
-			}
-			data, err := readBox(r, c)
-			if err != nil {
-				return nil, err
-			}
-			if locs, err = parseIloc(data); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	var runs []span
-	for _, id := range xmpIDs {
-		for _, it := range locs[id] {
-			ext, err := fileExtents(it, size)
-			if err != nil {
-				return nil, err
-			}
-			runs = append(runs, ext...)
-		}
-	}
-	for _, id := range exifIDs {
-		for _, it := range locs[id] {
-			ext, err := fileExtents(it, size)
-			if err != nil {
-				return nil, err
-			}
-			got, err := avifExifRuns(r, ext)
-			if err != nil {
-				return nil, err
-			}
-			runs = append(runs, got...)
-		}
-	}
-	return runs, nil
-}
-
 // fileExtents are an item's extents as runs of the file: refused unless the
 // item is plain bytes of this file, all inside it. Length 0 = to the end.
 func fileExtents(it avifItem, size int64) ([]span, error) {
@@ -236,53 +135,6 @@ func fileExtents(it avifItem, size int64) ([]span, error) {
 			return nil, errBadImage
 		}
 		out = append(out, span{e.off, n})
-	}
-	return out, nil
-}
-
-// avifExifRuns reads an Exif item from its extents and answers its GPS runs
-// as file offsets. The item: a 4-byte offset, then the TIFF data that far on.
-func avifExifRuns(r io.ReaderAt, ext []span) ([]span, error) {
-	var total int64
-	for _, e := range ext {
-		total += e.n
-		if total > avifExifMax {
-			return nil, errBadImage
-		}
-	}
-	data := make([]byte, 0, total)
-	for _, e := range ext {
-		part := make([]byte, e.n)
-		if _, err := r.ReadAt(part, e.off); err != nil {
-			return nil, errBadImage
-		}
-		data = append(data, part...)
-	}
-	if len(data) < 4 {
-		return nil, errBadImage
-	}
-	skip := int64(binary.BigEndian.Uint32(data[:4]))
-	if skip > int64(len(data))-4 {
-		return nil, errBadImage
-	}
-	at := 4 + skip
-	runs, err := gpsSpans(data[at:], at) // offsets into the joined item
-	if err != nil {
-		return nil, err
-	}
-
-	// Each run of the joined item, laid back over the extents it falls in.
-	var out []span
-	for _, s := range runs {
-		lo, hi := s.off, s.off+s.n
-		pos := int64(0)
-		for _, e := range ext {
-			a, b := max(lo, pos), min(hi, pos+e.n)
-			if a < b {
-				out = append(out, span{e.off + a - pos, b - a})
-			}
-			pos += e.n
-		}
 	}
 	return out, nil
 }

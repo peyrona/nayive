@@ -157,7 +157,7 @@ func (s *Server) filesWrite(w http.ResponseWriter, r *http.Request,
 	// A photo that knows where it was taken can place its owner on a trip with a
 	// public link (photo_position.go). After the answer, on its own goroutine:
 	// best effort, never in the way of the upload.
-	if role == "user" && !IsSharedPath(fileRel) && isJPEGName(target.Abs) {
+	if role == "user" && !IsSharedPath(fileRel) && isPhotoName(target.Abs) {
 		go s.photoUploaded(user, strings.Join(splitPath(fileRel), "/"), target)
 	}
 }

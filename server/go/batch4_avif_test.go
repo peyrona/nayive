@@ -1,16 +1,20 @@
 package main
 
+// The HEIF box readers (exifstrip_avif.go) as readHEIFMeta uses them for Trips:
+// synthetic AVIF / HEIC files of every layout, refused shapes, and malformed
+// ones that must never panic - every HEIC put in a trip folder is read.
+
 import (
 	"bytes"
 	"encoding/binary"
-	"io"
-	"os"
-	"path/filepath"
+	"math"
 	"testing"
+	"time"
 )
 
 // avifOpts shapes one synthetic AVIF.
 type avifOpts struct {
+	tiff       []byte // the Exif item's TIFF data; nil = avifTIFF()
 	brand      string // major brand; "" = avif
 	ilocV      byte   // 0, 1 or 2
 	infeV      byte   // 2 or 3 (1 = the old layout, refused)
@@ -60,8 +64,8 @@ func avifTIFF() []byte {
 	return t
 }
 
-// buildAVIF answers the file and the byte ranges that must come out as zeros.
-func buildAVIF(o avifOpts) (file []byte, zero []span) {
+// buildAVIF answers the file.
+func buildAVIF(o avifOpts) []byte {
 	if o.brand == "" {
 		o.brand = "avif"
 	}
@@ -72,10 +76,13 @@ func buildAVIF(o avifOpts) (file []byte, zero []span) {
 		o.offSize = 4
 	}
 	image := []byte("AV1-PICTURE-BYTES-AV1-PICTURE-BYTES")
-	exif := append(tbe32(0), avifTIFF()...) // exif_tiff_header_offset = 0
+	if o.tiff == nil {
+		o.tiff = avifTIFF()
+	}
+	exif := append(tbe32(0), o.tiff...) // exif_tiff_header_offset = 0
 	xmp := []byte(`<x:xmpmeta><exif:GPSLatitude>41,9.47N</exif:GPSLatitude></x:xmpmeta>`)
 	gap := []byte("--GAP--")
-	cut := 4 + 50 // inside the GPS IFD (4+38 .. 4+68)
+	cut := 4 + 50 // inside the TIFF data
 
 	// The mdat payload, and where each item lies in it.
 	type ext struct{ at, n int }
@@ -171,47 +178,22 @@ func buildAVIF(o avifOpts) (file []byte, zero []span) {
 	}
 	first := build(0)
 	base := len(first) - len(mdat) // meta's size does not depend on the offsets
-	file = build(base)
-
-	if !o.noExif {
-		// Joined item offsets of the GPS IFD and its value: 4+38 .. 4+92.
-		lo, hi := 4+38, 4+92
-		pos := 0
-		for _, e := range exifExt {
-			a, b := max(lo, pos), min(hi, pos+e.n)
-			if a < b {
-				zero = append(zero, span{int64(base + e.at + a - pos), int64(b - a)})
-			}
-			pos += e.n
-		}
-	}
-	if !o.noXMP {
-		zero = append(zero, span{int64(base + xmpExt.at), int64(xmpExt.n)})
-	}
-	return file, zero
+	return build(base)
 }
 
-// cleanAVIFFile writes data as <name> and runs cleanImage over it.
-func cleanAVIFFile(t *testing.T, name string, data []byte) ([]byte, error) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	info, _ := f.Stat()
-	r, err := cleanImage(path, f, info, ContentType(name))
-	if err != nil {
-		return nil, err
-	}
-	return io.ReadAll(r)
+// placeTIFF is EXIF TIFF data with a date and a position, for buildAVIF.
+func placeTIFF(t *testing.T) []byte {
+	fix := time.Date(2026, 9, 14, 13, 45, 30, 0, time.UTC)
+	return jpegTIFF(exifJPEG(t, []ifdEntry{asciiEntry(0x9003, "2026:09:14 15:45:31")},
+		gpsEntries(41.157944, -8.629105, fix, 0)))
 }
 
-func TestAVIFStripBlanksGPS(t *testing.T) {
+func readHEIF(data []byte) (jpegMeta, error) {
+	return readHEIFMeta(bytes.NewReader(data), int64(len(data)))
+}
+
+func TestHEIFMetaLayouts(t *testing.T) {
+	tiff := placeTIFF(t)
 	for name, o := range map[string]avifOpts{
 		"iloc v0":           {ilocV: 0},
 		"iloc v1":           {ilocV: 1},
@@ -221,92 +203,66 @@ func TestAVIFStripBlanksGPS(t *testing.T) {
 		"mdat size 0":       {ilocV: 0, mdatZero: true},
 		"heic brand":        {brand: "heic"},
 		"exif only, no xmp": {noXMP: true},
-		"xmp only, no exif": {noExif: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			orig, zero := buildAVIF(o)
-			want := bytes.Clone(orig)
-			for _, s := range zero {
-				clear(want[s.off : s.off+s.n])
-			}
-			got, err := cleanAVIFFile(t, "p.avif", orig)
+			o.tiff = tiff
+			m, err := readHEIF(buildAVIF(o))
 			if err != nil {
-				t.Fatalf("cleanImage: %v", err)
+				t.Fatalf("readHEIFMeta: %v", err)
 			}
-			if len(got) != len(orig) {
-				t.Fatalf("length %d, want %d", len(got), len(orig))
-			}
-			if !bytes.Equal(got, want) {
-				t.Fatalf("bytes differ from the expected blanking")
-			}
-			if bytes.Contains(got, []byte("GPSLatitude")) {
-				t.Error("XMP GPS still there")
-			}
-			if !o.noExif {
-				// Orientation 6: tag 0x0112, SHORT, count 1, value 6 - still in IFD0.
-				if !bytes.Contains(got, []byte{0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0}) {
-					t.Error("Orientation lost")
-				}
-				if bytes.Contains(got, []byte{0x1c, 0x0b, 0, 0, 100, 0, 0, 0}) { // 2844/100
-					t.Error("GPS latitude value still there")
-				}
+			if !m.HasGPS || math.Abs(m.Lat-41.157944) > 1e-5 || math.Abs(m.Lon+8.629105) > 1e-5 || m.Taken != "2026:09:14 15:45:31" {
+				t.Errorf("read %+v", m)
 			}
 		})
 	}
 }
 
-func TestAVIFNoMetadataUnchanged(t *testing.T) {
-	orig, zero := buildAVIF(avifOpts{noExif: true, noXMP: true})
-	if len(zero) != 0 {
-		t.Fatal("test setup")
-	}
-	got, err := cleanAVIFFile(t, "p.avif", orig)
-	if err != nil || !bytes.Equal(got, orig) {
-		t.Fatalf("an AVIF without metadata must pass unchanged (err %v)", err)
-	}
-}
-
-func TestAVIFStripRefuses(t *testing.T) {
+// No Exif item, or one this does not read (in idat): no position, no error.
+func TestHEIFMetaNothingToRead(t *testing.T) {
+	tiff := placeTIFF(t)
 	for name, o := range map[string]avifOpts{
-		"exif in idat (construction_method 1)": {ilocV: 1, exifMethod: 1},
-		"infe version 1":                       {infeV: 1},
-		"iloc offset_size 3":                   {ilocV: 1, offSize: 3},
-		"not a HEIF brand":                     {brand: "mp42"},
+		"xmp only":                             {noExif: true},
+		"no metadata":                          {noExif: true, noXMP: true},
+		"exif in idat (construction_method 1)": {ilocV: 1, exifMethod: 1, tiff: tiff},
 	} {
-		t.Run(name, func(t *testing.T) {
-			orig, _ := buildAVIF(o)
-			if _, err := cleanAVIFFile(t, "p.avif", orig); err == nil {
-				t.Fatal("served; want refused")
-			}
-		})
-	}
-	// Named .avif, but not an image this knows.
-	if _, err := cleanAVIFFile(t, "p.avif", []byte("GIF89a not really")); err == nil {
-		t.Error(".avif with other content served")
-	}
-	// An MP4 named .gif is refused too (it goes by content).
-	if _, err := cleanAVIFFile(t, "p.gif", tBox("ftyp", []byte("isom"), tbe32(0), []byte("mp42"))); err == nil {
-		t.Error("MP4 renamed .gif served")
+		if m, err := readHEIF(buildAVIF(o)); err != nil || m.HasGPS || m.Taken != "" {
+			t.Errorf("%s: %+v %v", name, m, err)
+		}
 	}
 }
 
-// Every cut-short file and every flipped header byte: refused or planned,
-// never a panic; one cut inside the mdat is always refused.
-func TestAVIFStripMalformed(t *testing.T) {
+func TestHEIFMetaRefuses(t *testing.T) {
+	for name, o := range map[string]avifOpts{
+		"infe version 1":     {infeV: 1},
+		"iloc offset_size 3": {ilocV: 1, offSize: 3},
+		"not a HEIF brand":   {brand: "mp42"},
+	} {
+		if _, err := readHEIF(buildAVIF(o)); err == nil {
+			t.Errorf("%s: read; want refused", name)
+		}
+	}
+	if _, err := readHEIF([]byte("GIF89a not really")); err == nil {
+		t.Error("a GIF read as a HEIF")
+	}
+}
+
+// Every cut-short file and every flipped header byte: an answer, never a
+// panic; one cut inside the mdat is always refused.
+func TestHEIFMetaMalformed(t *testing.T) {
 	for _, o := range []avifOpts{{ilocV: 1, split: true}, {ilocV: 2, infeV: 3}} {
-		good, _ := buildAVIF(o)
+		good := buildAVIF(o)
 		mdatAt := bytes.Index(good, []byte("mdat")) - 4
 		for n := 0; n < len(good); n++ {
-			_, err := planAVIF(bytes.NewReader(good[:n]), int64(n))
+			_, err := readHEIF(good[:n])
 			if n > mdatAt && err == nil {
-				t.Errorf("cut at %d of %d: planned, want refused", n, len(good))
+				t.Errorf("cut at %d of %d: read, want refused", n, len(good))
 			}
 		}
 		for i := 0; i < mdatAt+8; i++ {
 			for _, x := range []byte{0xFF, 0x80, 0x01} {
 				bad := bytes.Clone(good)
 				bad[i] ^= x
-				planAVIF(bytes.NewReader(bad), int64(len(bad))) // must not panic
+				readHEIF(bad) // must not panic
 			}
 		}
 	}
@@ -317,35 +273,8 @@ func TestAVIFStripMalformed(t *testing.T) {
 		[]byte("\x00\x00\x00\x04ftyp"),                                                                         // size < header
 		append(tBox("ftyp", []byte("avif"), tbe32(0)), tFullBox("meta", 0, []byte("\x00\x00\x00\x09iloc"))...), // child past parent
 	} {
-		if _, err := planAVIF(bytes.NewReader(junk), int64(len(junk))); err == nil {
-			t.Errorf("junk %q planned, want refused", junk)
+		if _, err := readHEIF(junk); err == nil {
+			t.Errorf("junk %q read, want refused", junk)
 		}
-	}
-}
-
-// A real .avif, when there is one on this machine: AVIF_REAL=/path/file.avif
-// (AVIF_OUT=/path/out.avif keeps what would be sent, to look at by hand).
-func TestAVIFStripRealFile(t *testing.T) {
-	path := os.Getenv("AVIF_REAL")
-	if path == "" {
-		t.Skip("AVIF_REAL not set")
-	}
-	orig, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := cleanAVIFFile(t, "real.avif", orig)
-	if err != nil {
-		t.Fatalf("cleanImage: %v", err)
-	}
-	diff := 0
-	for i := range orig {
-		if orig[i] != got[i] {
-			diff++
-		}
-	}
-	t.Logf("%d bytes, %d blanked", len(orig), diff)
-	if out := os.Getenv("AVIF_OUT"); out != "" {
-		os.WriteFile(out, got, 0o600)
 	}
 }

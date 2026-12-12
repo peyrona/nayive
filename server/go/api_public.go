@@ -8,7 +8,7 @@ package main
 // (apps/trips/public.html) reads everything from two routes:
 //
 //	GET /api/public/<token>                    -> the trip, as publicTrip below
-//	GET /api/public/<token>/photo/<file name>  -> one photo, its GPS removed
+//	GET /api/public/<token>/photo/<file name>  -> one photo, as it is
 //	GET /api/public/<token>/thumb/<file name>  -> that photo's thumbnail
 //
 // The visitor never sends a PATH. The token picks the trip, the trip's own
@@ -21,7 +21,10 @@ package main
 //   - every coordinate rounded to 3 decimals, about 100 m (roundCoord);
 //   - no documents, notes, accommodation, and not the owner's login name;
 //   - "where I am now" only between the trip's first and last day;
-//   - full JPEGs, PNGs and WebPs lose their GPS on the way out (exifstrip.go).
+//   - but the photos go out as they are, GPS included: sharing a trip is
+//     sharing its photos (the owner's choice, 2026-12-12);
+//   - a HEIC is listed only once it has a thumbnail: most browsers cannot
+//     draw the HEIC itself, so the thumbnail is what they show.
 //
 // GET and HEAD only, and Cache-Control: no-cache, so a stopped link stops at the
 // next load rather than whenever some cache expires.
@@ -49,7 +52,13 @@ const positionFresh = 12 * time.Hour
 // NOT svg: an SVG is a document that can run script on this origin.
 var publicImageExt = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".gif": true,
-	".webp": true, ".bmp": true, ".avif": true,
+	".webp": true, ".bmp": true, ".avif": true, ".heic": true, ".heif": true,
+}
+
+// isHEICName: a HEIC / HEIF photo (iPhones, many Androids).
+func isHEICName(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".heic" || ext == ".heif"
 }
 
 // -----------------------------------------------------------------------------
@@ -261,15 +270,12 @@ func (s *Server) serveTripPhoto(w http.ResponseWriter, r *http.Request, owner, r
 		return
 	}
 
+	// As it is, GPS included (see the top of this file).
 	ctype := ContentType(name)
-	clean, err := cleanImage(filepath.Join(dir, name), photo, info, ctype)
-	if err != nil {
-		// Never send a photo whose GPS could not be found and removed.
-		s.log.Warn("public photo not served: cannot read its structure", "err", err)
-		notFound()
-		return
+	if isHEICName(name) {
+		ctype = "image/" + strings.ToLower(filepath.Ext(name))[1:] // image/heic, image/heif
 	}
-	serveImage(w, r, clean, ctype, info)
+	serveImage(w, r, photo, ctype, info)
 }
 
 // -----------------------------------------------------------------------------
@@ -437,6 +443,9 @@ func (s *Server) publicPhotos(owner, photosDir string) []publicPhoto {
 		if thumbs != "" {
 			info, err := os.Stat(filepath.Join(thumbs, thumbName(*n.Size, *n.MTime)))
 			p.Thumb = err == nil && info.Mode().IsRegular()
+		}
+		if !p.Thumb && isHEICName(name) {
+			continue // nothing a browser could show yet
 		}
 		out = append(out, p)
 	}
