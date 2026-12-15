@@ -1654,7 +1654,10 @@ type chatSendReq struct {
 	Poll    *ChatPoll `json:"poll"`
 	FwdConv string    `json:"fwdConv"`
 	FwdID   int64     `json:"fwdId"`
-	Silent  bool      `json:"silent"` // "Send without sound"
+	// FwdHome: the home FwdConv lives in when that is not this chat's (a
+	// Nayive user forwards between their own home and another user's).
+	FwdHome string `json:"fwdHome"`
+	Silent  bool   `json:"silent"` // "Send without sound"
 	// Ref: the owner sends a JPEG of their own files ("files/...") as a photo
 	// that stays there - no copy (chatLinkPhoto). W, H: its size as shown.
 	Ref string `json:"ref"`
@@ -1700,11 +1703,12 @@ func (s *Server) chatSend(w http.ResponseWriter, r *http.Request, in func(func(c
 		copied := false                  // a forwarded attachment's copy took its name
 		linkRel, linkIno := "", keptID{} // a photo sent from the owner's files
 		if req.FwdConv != "" {
-			if !a.o.isMember(req.FwdConv, a.pid) {
+			so, spid := h.fwdFrom(a, req.FwdHome)
+			if so == nil || !so.isMember(req.FwdConv, spid) {
 				sendError(w, r, http.StatusForbidden, "no estás en esa conversación")
 				return
 			}
-			src := h.conv(a.o, req.FwdConv)
+			src := h.conv(so, req.FwdConv)
 			orig := src.byID[req.FwdID]
 			if orig == nil || orig.Deleted {
 				sendError(w, r, http.StatusNotFound, "ese mensaje ya no existe")
@@ -2470,6 +2474,37 @@ func photoPos(path string) *ChatLoc {
 	return &ChatLoc{Lat: meta.Lat, Lon: meta.Lon, Acc: meta.Acc}
 }
 
+// fwdFrom is the home a forward copies from and the sender's participant id
+// there: this chat's own home (home "" or the same), or - for a Nayive user,
+// never a person behind a link - another home they take part in: their own,
+// or one where they are a contact by account. Who the sender is comes from
+// the actor, never from the request. nil: none of those. Caller holds h.mu.
+func (h *ChatHub) fwdFrom(a chatActor, home string) (*chatOwner, string) {
+	if home == "" || home == a.o.user {
+		return a.o, a.pid
+	}
+	me := ""
+	if a.c == nil && a.pid == "o" {
+		me = a.o.user // the owner's own door
+	} else if a.via && a.c != nil {
+		me = a.c.User // a Nayive user in another user's home
+	}
+	if me == "" {
+		return nil, ""
+	}
+	o := h.owner(home)
+	if o == nil {
+		return nil, ""
+	}
+	if home == me {
+		return o, "o"
+	}
+	if c := o.userContact(me); c != nil {
+		return o, c.ID
+	}
+	return nil, ""
+}
+
 // chatFwdFile is a forwarded attachment copied before the lock (OL1): a temp
 // in the owner's chat folder, which takes its name under media/ once the
 // message is made.
@@ -2494,20 +2529,22 @@ func (s *Server) chatFwdCopy(w http.ResponseWriter, r *http.Request, in func(fun
 	// 1. The file to copy (under the lock; a kept photo moved in the owner's
 	// files is looked for outside it, inKept).
 	h.inKept(in, func(a chatActor, c *chatConv) string {
-		if !a.o.isMember(req.FwdConv, a.pid) {
+		so, spid := h.fwdFrom(a, req.FwdHome)
+		if so == nil || !so.isMember(req.FwdConv, spid) {
 			return ""
 		}
-		src := h.conv(a.o, req.FwdConv)
-		return h.keptWalk(a.o, src, src.byID[req.FwdID], true)
+		src := h.conv(so, req.FwdConv)
+		return h.keptWalk(so, src, src.byID[req.FwdID], true)
 	}, func(a chatActor, c *chatConv) {
 		reached = true
 		if _, dup := c.cids[a.pid+"|"+req.CID]; dup && req.CID != "" {
 			return // sent already: chatSend answers it
 		}
-		if !a.o.isMember(req.FwdConv, a.pid) {
+		so, spid := h.fwdFrom(a, req.FwdHome)
+		if so == nil || !so.isMember(req.FwdConv, spid) {
 			return
 		}
-		src := h.conv(a.o, req.FwdConv)
+		src := h.conv(so, req.FwdConv)
 		orig := src.byID[req.FwdID]
 		if orig == nil || orig.Deleted || orig.Kind == "call" || orig.File == nil {
 			return
@@ -2519,7 +2556,7 @@ func (s *Server) chatFwdCopy(w http.ResponseWriter, r *http.Request, in func(fun
 			sendError(w, r, http.StatusTooManyRequests, "demasiados mensajes seguidos")
 			return
 		}
-		f, info, err := h.openMedia(a.o, src, orig)
+		f, info, err := h.openMedia(so, src, orig)
 		if err != nil {
 			answered = true
 			sendError(w, r, http.StatusGone, "ese fichero ya no está")

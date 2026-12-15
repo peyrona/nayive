@@ -728,6 +728,7 @@
     }
 
     // The 1:1 chat with a Nayive account, in my home or in theirs.
+    C.userConv = userConv;    // compose.js: Forward lists the users with none
     function userConv( user )
     {
         var ct = S.contacts.filter( function ( x ) { return x.user === user && ! x.group; } )[ 0 ];

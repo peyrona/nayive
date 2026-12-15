@@ -6,8 +6,10 @@ package main
 // =============================================================================
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -335,4 +337,58 @@ func TestChatUserAdmin(t *testing.T) {
 	if !gone {
 		t.Fatal("a deleted account is still a live contact")
 	}
+}
+
+// TestChatUserForwardOtherHome: a photo is forwarded between chats that live
+// in different homes - from the sender's own home into another user's, and
+// back - and only from a chat the sender is in (2026-12-14).
+func TestChatUserForwardOtherHome(t *testing.T) {
+	f := newChatFixture(t)
+	beto := f.signedIn(t, "beto", "xyz")
+	guest := anonymous()
+
+	// Carmen sends ana a photo, in ana's home.
+	carmenConv := "d-" + f.ids["Carmen"]
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9}
+	resp := do(t, guest, "POST", f.base+"/api/c/"+f.carmen+"/conv/"+carmenConv+"/upload?kind=photo&name=a.jpg", bytes.NewReader(jpeg), nil)
+	var photo chatMsgOut
+	json.Unmarshal(readBody(t, resp), &photo)
+	if resp.StatusCode != 201 || photo.File == nil {
+		t.Fatalf("upload = %d %+v", resp.StatusCode, photo)
+	}
+
+	// beto starts the chat with ana: it lives in HIS home.
+	var st chatUserStart
+	f.call(t, beto, "POST", "/api/chat/contacts", `{"user":"ana"}`, 201, &st)
+	vp := "/api/chat/via/beto/conv/" + st.Conv + "/messages"
+
+	// ana forwards Carmen's photo there: copied from her home into his.
+	f.call(t, f.owner, "POST", vp, fmt.Sprintf(`{"fwdConv":"%s","fwdId":%d}`, carmenConv, photo.ID), 403, nil)
+	var fw chatMsgOut
+	f.call(t, f.owner, "POST", vp, fmt.Sprintf(`{"fwdConv":"%s","fwdId":%d,"fwdHome":"ana"}`, carmenConv, photo.ID), 201, &fw)
+	if !fw.Fwd || fw.Kind != "photo" {
+		t.Fatalf("forward = %+v", fw)
+	}
+	resp = do(t, beto, "GET", fmt.Sprintf("%s/api/chat/conv/%s/media/%d", f.base, st.Conv, fw.ID), nil, nil)
+	if body := readBody(t, resp); resp.StatusCode != 200 || !bytes.Equal(body, jpeg) {
+		t.Fatalf("beto gets the forwarded photo: %d, %d bytes", resp.StatusCode, len(body))
+	}
+
+	// And back: from beto's home into ana's chat with Javi.
+	var back chatMsgOut
+	f.call(t, f.owner, "POST", "/api/chat/conv/d-"+f.ids["Javi"]+"/messages",
+		fmt.Sprintf(`{"fwdConv":"%s","fwdId":%d,"fwdHome":"beto"}`, st.Conv, fw.ID), 201, &back)
+	resp = do(t, f.owner, "GET", fmt.Sprintf("%s/api/chat/conv/d-%s/media/%d", f.base, f.ids["Javi"], back.ID), nil, nil)
+	if body := readBody(t, resp); resp.StatusCode != 200 || !bytes.Equal(body, jpeg) {
+		t.Fatalf("ana gets it back: %d, %d bytes", resp.StatusCode, len(body))
+	}
+
+	// Walls: beto is not in Carmen's chat; a person behind a link stays in
+	// their one home; an unknown home is no home.
+	f.call(t, beto, "POST", "/api/chat/conv/"+st.Conv+"/messages",
+		fmt.Sprintf(`{"fwdConv":"%s","fwdId":%d,"fwdHome":"ana"}`, carmenConv, photo.ID), 403, nil)
+	f.call(t, guest, "POST", "/api/c/"+f.carmen+"/conv/"+carmenConv+"/messages",
+		fmt.Sprintf(`{"fwdConv":"%s","fwdId":%d,"fwdHome":"beto"}`, st.Conv, fw.ID), 403, nil)
+	f.call(t, f.owner, "POST", "/api/chat/conv/d-"+f.ids["Javi"]+"/messages",
+		fmt.Sprintf(`{"fwdConv":"%s","fwdId":%d,"fwdHome":"nadie"}`, st.Conv, fw.ID), 403, nil)
 }

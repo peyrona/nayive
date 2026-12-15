@@ -1580,19 +1580,46 @@
     {
         var rows = h( "div", { class: "rows", style: "max-height:60vh;padding-bottom:0" } );
         var sh;
-        // Only to chats of the same home: the server copies a message within
-        // one home (a chat in another user's home is another world).
-        var from = S.open, world = C.W( from );
-        C.sortedConvs().filter( function ( c ) { return C.W( c ) === world; } ).forEach( function ( c )
+        // To every chat, whichever home it lives in, and to every Nayive user
+        // (2026-12-14, his ask). A chat in another home gets "fwdHome": the
+        // home of the original, so the server copies it from there.
+        var from = S.open, world = C.W( from ), fromVia = ( C.convOf( from ) || {} ).via || "";
+        async function fwdTo( conv, name )
+        {
+            var body = { fwdConv: from, fwdId: m.id };
+            if( C.W( conv ) !== world )
+            {
+                body.fwdHome = fromVia || await C.whoami();
+                if( ! body.fwdHome ) return;
+            }
+            var out = await C.sendMsg( body, conv );
+            if( out ) Ayni.toast( "ok", C.TF( "chat.forwardedTo", { name: name } ) );
+        }
+        function row( av, name, go )
         {
             rows.appendChild( h( "button", { class: "row", attrs: { type: "button" },
-                on: { click: async function ()
+                on: { click: function () { sh.close(); go(); } } },
+                av, h( "div", { class: "body" }, h( "span", { class: "name", text: name } ) ) ) );
+        }
+        C.sortedConvs().forEach( function ( c )
+        {
+            row( C.avatar( c.id, c.name ), c.name, function () { fwdTo( c.id, c.name ); } );
+        } );
+        // The users with no chat with me yet: a tap starts it (in my home), as
+        // "New chat" does, and forwards there.
+        if( S.mode === "owner" ) ( S.users || [] ).filter( function ( u ) { return ! C.userConv( u.user ); } )
+            .sort( function ( a, b ) { return a.name.localeCompare( b.name ); } ).forEach( function ( u )
+        {
+            row( C.avatar( "u:" + u.user, u.name, null, null ), u.name, async function ()
+            {
+                try
                 {
-                    sh.close();
-                    var out = await C.sendMsg( { fwdConv: from, fwdId: m.id }, c.id );
-                    if( out ) Ayni.toast( "ok", C.TF( "chat.forwardedTo", { name: c.name } ) );
-                } } },
-                C.avatar( c.id, c.name ), h( "div", { class: "body" }, h( "span", { class: "name", text: c.name } ) ) ) );
+                    var r = await C.api( "POST", "contacts", { user: u.user } );
+                    if( ! C.convOf( r.conv ) ) await C.loadSummary();
+                    await fwdTo( r.conv, u.name );
+                }
+                catch( e ) { C.fail( e ); }
+            } );
         } );
         sh = C.sheet( T( "chat.forwardTo" ), rows );
     };
