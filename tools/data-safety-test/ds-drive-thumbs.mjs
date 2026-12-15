@@ -89,6 +89,31 @@ section( "DRIVE · LIST VIEW MAKES NONE" );
 }
 
 //----------------------------------------------------------------------------//
+section( "DRIVE · A PDF: ITS FIRST PAGE IS THE THUMBNAIL, NOTHING ELSE IS WRITTEN" );
+const PDF = Buffer.from( "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
+    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n" );
+{
+    put( s, "files/Papers/one.pdf", PDF );
+    put( s, "files/Papers/two.pdf", Buffer.concat( [ PDF, Buffer.from( "\n" ) ] ) );          // another size: another thumbnail
+    put( s, "files/Papers/broken.pdf", Buffer.from( "%PDF-1.4 not one" ) );
+    put( s, thumbOf( "files/Papers/two.pdf" ), KEEP );
+    // Papers first, still as a list: as icons, the open Pics would get c.png's thumbnail.
+    await c.evaluate( "loadListing( 'files/Papers' ); true" );
+    ok( await c.until( "document.querySelectorAll('#listing .row[data-path^=\"files/Papers/\"]').length === 3" ), "Drive opens Papers" );
+    const before = snapshot();
+    await c.evaluate( "setViewMode( 'grid' ); true" );
+    const ONE  = thumbOf( "files/Papers/one.pdf" );
+    const made = await untilFile( ONE, 30000 );
+    ok( made && made[ 0 ] === 0xff && made[ 1 ] === 0xd8, "one.pdf's thumbnail is made, a JPEG", ONE );
+    await sleep( 2500 );                                   // the other two have had time to land
+    const after = snapshot();
+    const changed = Object.keys( after ).filter( k => after[ k ] !== before[ k ] && k.startsWith( "files/" ) || ! ( k in before ) && k.startsWith( "data/photos/" ) );
+    const gone    = Object.keys( before ).filter( k => ! ( k in after ) );
+    ok( changed.join() === ONE && ! gone.length, "the one new file is that thumbnail; no PDF changed, none for the broken one", { changed, gone } );
+    ok( bytesOnDisk( s, thumbOf( "files/Papers/two.pdf" ) ).equals( KEEP ), "two.pdf's existing thumbnail is not written over" );
+}
+
+//----------------------------------------------------------------------------//
 section( "PHOTOS · THE SWEEP KEEPS DRIVE'S THUMBNAILS, DROPS ORPHANS" );
 {
     // A picture Photos never opened, with a thumbnail Drive made; and an orphan.
@@ -105,6 +130,7 @@ section( "PHOTOS · THE SWEEP KEEPS DRIVE'S THUMBNAILS, DROPS ORPHANS" );
     ok( ! bytesOnDisk( s, ORPHAN ), "the orphan thumbnail goes" );
     ok( bytesOnDisk( s, D ) && bytesOnDisk( s, D ).toString() === "made by Drive", "the thumbnail Drive made for a folder Photos never opened stays" );
     ok( bytesOnDisk( s, thumbOf( "files/Pics/a.png" ) ), "…and so do the ones of the open album" );
+    ok( bytesOnDisk( s, thumbOf( "files/Papers/one.pdf" ) ), "…and a PDF's" );
 
     // Home cannot be listed in full (every search cut short): nothing goes.
     const ORPHAN2 = "data/photos/thumbs/998_1.jpg";

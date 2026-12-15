@@ -237,6 +237,9 @@ button.row-twist:hover { color: var(--text); background: color-mix(in srgb, var(
                                        width: 100%; height: 76px; }
 .list-rows.is-grid .row-ic .row-thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
                                         border-radius: var(--radius-s); background: var(--card2); }
+/* A PDF's first page: its top is what tells it from another. Waiting, its glyph stays in sight. */
+.list-rows.is-grid .row-ic .row-thumb.is-page { object-position: top; }
+.list-rows.is-grid .row-ic .row-thumb.is-page[data-stage="heic"] { visibility: hidden; }
 
 .list-pane { position: relative; }
 

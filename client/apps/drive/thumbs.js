@@ -15,6 +15,8 @@
  *
  * Both apps use the same files, so one made here serves Photos and back.
  * Photos' daily sweep keeps every thumbnail a picture in Home still has.
+ * A PDF's is its first page, drawn by PDF.js (shared/lib/pdfjs_*, fetched
+ * only when one is to be made) from its bytes; Photos only keeps it.
  * Nothing is made for what others share with us (it would outlive the
  * share in OUR data/), nor for a picture too big to fetch for an icon:
  * those show a thumbnail only if one is there, else the plain icon.
@@ -26,6 +28,9 @@ const THUMB_W    = 500;                    // Photos' size, so either app's thum
 const THUMB_Q    = 0.82;
 const THUMB_MAX  = 25 * 1024 * 1024;       // bigger: not fetched just to draw an icon
 
+const PDF_LIB    = new URL( '../shared/lib/pdfjs_v6.5.438/', location.href ).href;
+const PDF_WAIT   = 60 * 1000;              // a PDF that takes longer to draw keeps its icon
+
 const thumbState = new Map();              // thumb path -> 'missing' | 'pending' | 'ok' | 'failed'
 const thumbQueue = [];                     // [ { img, path } ] waiting for a worker
 let   thumbWorkers = 0;
@@ -33,7 +38,7 @@ let   thumbWorkers = 0;
 function thumbable( node )
 {
     return !! node && ! isDir( node ) && ! isLink( node ) && !! node.size && !! node.mtime &&
-           ( THUMB_EXT.indexOf( typeExt( node ) ) !== -1 || heicNode( node ) );
+           ( THUMB_EXT.indexOf( typeExt( node ) ) !== -1 || bytesNode( node ) );
 }
 
 // A HEIC / HEIF: most browsers cannot draw one in an <img>, so its
@@ -41,7 +46,12 @@ function thumbable( node )
 // nothing shows until it is there.
 function heicNode( node ) { return AyniPhoto.heifOk() && AyniPhoto.isHeif( node.path ); }
 
-function queueHeic( img, path, node )
+function isPdf( path ) { return /\.pdf$/i.test( path ); }
+
+// Made from its bytes, not from an <img>: a HEIC, a PDF.
+function bytesNode( node ) { return isPdf( node.path ) || heicNode( node ); }
+
+function queueBytes( img, path, node )
 {
     img.dataset.stage = 'heic';
     img.removeAttribute( 'src' );
@@ -77,9 +87,10 @@ function addThumb( row, node )
 
     // Known to be missing: straight to the picture (it makes the thumbnail).
     const full = st === 'missing' || st === 'pending';
-    const heic = heicNode( node );
+    const raw  = bytesNode( node );
+    if( isPdf( node.path ) ) img.classList.add( 'is-page' );
     img.dataset.thumb = path;
-    if( full && heic ) queueHeic( img, path, node );
+    if( full && raw ) queueBytes( img, path, node );
     else
     {
         img.dataset.stage = full ? 'full' : 'thumb';
@@ -98,7 +109,7 @@ function addThumb( row, node )
         {
             if( ! thumbState.has( path ) || thumbState.get( path ) === 'ok' ) thumbState.set( path, 'missing' );
             if( ! make ) { giveUp(); return; }
-            if( heic ) { queueHeic( img, path, node ); return; }
+            if( raw ) { queueBytes( img, path, node ); return; }
             img.dataset.stage = 'full';
             img.src = AyniNet.fileUrl( node.path ) + '&v=' + node.mtime;
             return;
@@ -135,13 +146,42 @@ function runThumbQueue()
     }
 }
 
-// `src`: a HEIC's path - the thumbnail is made from its bytes, not from `img`.
+// The first page of a PDF (its bytes) as a JPEG. Throws when it has a
+// password, is broken or takes too long.
+async function pdfToJpeg( bytes )
+{
+    const lib = await import( PDF_LIB + 'pdf.min.mjs' );
+    lib.GlobalWorkerOptions.workerSrc = PDF_LIB + 'pdf.worker.min.mjs';
+
+    const task = lib.getDocument( { data: new Uint8Array( bytes ), wasmUrl: PDF_LIB, verbosity: 0 } );
+    let timer;
+    const late = new Promise( function( _, no ) { timer = setTimeout( function() { no( new Error( 'PDF: too slow' ) ); }, PDF_WAIT ); } );
+    const draw = async function()
+    {
+        const page = await ( await task.promise ).getPage( 1 );
+        const one  = page.getViewport( { scale: 1 } );
+        const view = page.getViewport( { scale: Math.min( THUMB_W / one.width, 4 * THUMB_W / one.height ) } );   // a till receipt: not endless
+        const cv   = document.createElement( 'canvas' );
+        cv.width   = Math.max( 1, Math.round( view.width ) );
+        cv.height  = Math.max( 1, Math.round( view.height ) );
+        await page.render( { canvas: cv, viewport: view, intent: 'print' } ).promise;    // 'print': also draws in a hidden tab
+        return await new Promise( function( yes, no )
+        {
+            cv.toBlob( function( b ) { if( b ) yes( b ); else no( new Error( 'PDF: no JPEG' ) ); }, 'image/jpeg', THUMB_Q );
+        } );
+    };
+    try { return await Promise.race( [ draw(), late ] ); }
+    finally { clearTimeout( timer ); task.destroy().catch( function() {} ); }
+}
+
+// `src`: a HEIC's or a PDF's path - the thumbnail is made from its bytes, not from `img`.
 async function makeThumb( img, path, src )
 {
     try
     {
-        const source = src ? new Blob( [ await AyniNet.readFileBytes( src ) ] ) : img;
-        const blob = await AyniPhoto.shrinkToJpeg( source, { maxW: THUMB_W, quality: THUMB_Q } );
+        const bytes = src ? await AyniNet.readFileBytes( src ) : null;
+        const blob  = src && isPdf( src ) ? await pdfToJpeg( bytes )
+                    : await AyniPhoto.shrinkToJpeg( src ? new Blob( [ bytes ] ) : img, { maxW: THUMB_W, quality: THUMB_Q } );
         try { await AyniNet.writeFileBytes( path, blob, { createOnly: true } ); }
         catch( err )
         {
@@ -150,7 +190,7 @@ async function makeThumb( img, path, src )
         }
         thumbState.set( path, 'ok' );
         if( img.isConnected ) { img.dataset.stage = 'made'; img.src = thumbUrl( path ); }    // let the big picture go
-        // A HEIC's: every tile of it drawn while it was being made.
+        // A HEIC's, a PDF's: every tile of it drawn while it was being made.
         if( src ) document.querySelectorAll( 'img.row-thumb[data-stage="heic"]' ).forEach( function( el )
         {
             if( el.dataset.thumb === path ) { el.dataset.stage = 'made'; el.src = thumbUrl( path ); }
@@ -159,7 +199,7 @@ async function makeThumb( img, path, src )
     catch( _ )
     {
         // Quota full, offline...: not again until the next visit. The tile
-        // keeps the picture it already has - a HEIC's, its file-type glyph.
+        // keeps the picture it already has - a HEIC's or a PDF's, its file-type glyph.
         thumbState.set( path, 'failed' );
         if( src ) document.querySelectorAll( 'img.row-thumb[data-stage="heic"]' ).forEach( function( el )
         {

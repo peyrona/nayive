@@ -1088,7 +1088,7 @@ function dropLocalUrl( p )
     delete p.localUrl;
 }
 
-/* Every picture in Home, as thumbnail keys (sweepThumbs). One search stops at
+/* Every picture (and PDF) in Home, as thumbnail keys (sweepThumbs). One search stops at
  * 500 hits (server/go/api_files.go searchLimit, `truncated`), so the dates are
  * cut in halves until each part fits. null: not sure - offline, or more than
  * 500 pictures with the very same second. */
@@ -1097,7 +1097,7 @@ async function homeImageKeys()
     const keys = new Set();
     async function part( since, until )
     {
-        const r = await AyniNet.search( { exts: HEIC_SHOWN ? SHOW_EXT : SHOW_EXT.concat( HEIC_EXT ), since, until } );   // HEIC: another device may show them
+        const r = await AyniNet.search( { exts: SHOW_EXT.concat( HEIC_SHOWN ? [] : HEIC_EXT, "pdf" ), since, until } );   // HEIC: another device may show them; PDF: Drive's previews
         if( ! r.truncated )
         {
             ( r.nodes || [] ).forEach( n => { if( n.size && n.mtime ) NayiveMedia.thumbNames( n.size, n.mtime, n.path ).forEach( k => keys.add( k ) ); } );
