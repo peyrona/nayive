@@ -68,7 +68,13 @@ async function savedWhere( rel, before, test, ms = 20000 )
     for( let i = 0; i < ms / 200; i++ )
     {
         const now = bytesOnDisk( s, rel );
-        if( now && ! now.equals( before ) && test( now ) ) return now;
+        if( now && ! now.equals( before ) && test( now ) )
+        {
+            // On disk BEFORE the page has the answer: leaving then asks "Leave
+            // site?". The page must say saved first (as in ds-calc-painter).
+            await c.until( "document.getElementById( 'savedAt' ).dataset.state === 'saved'", 30000 );
+            return now;
+        }
         await sleep( 200 );
     }
     return null;

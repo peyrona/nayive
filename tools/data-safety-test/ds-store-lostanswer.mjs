@@ -63,6 +63,24 @@ section( "THE WINDOW CLOSED MID-SAVE: THE NEXT OPEN SENDS IT AGAIN" );
 }
 
 //----------------------------------------------------------------------------//
+section( "A MERGING LIST: WHAT WAS DELETED OR UNDONE AFTER A LOST ANSWER STAYS SO" );
+{
+    const F = "data/t/lost.json";
+    const W = list => A.evaluate( `J( SM.write( '${F}', JSON.stringify( ${JSON.stringify( list )} ) ) )` );
+    const first = [ { id: "a" }, { id: "k", v: 2 }, { id: "N" } ];
+    const last  = [ { id: "a" }, { id: "k", v: 1 } ];
+    await seed( phone, F, JSON.stringify( [ { id: "a" }, { id: "k", v: 1 } ] ) );
+    await A.evaluate( `SM.read( '${F}' ).then( () => offline( true ) )` );
+    await W( first );
+    await seed( phone, F, JSON.stringify( first ) );   // its first try had landed, the answer lost
+    await W( last );                                   // then N is deleted and k undone
+    await A.evaluate( "offline( false )" );
+    await A.evaluate( "SM.flush().then( () => true )" );
+    ok( await A.until( `idb( 'outbox', '${F}' ).then( e => e === null )` ), "it goes up", await A.evaluate( `idb( 'outbox', '${F}' )` ) );
+    ok( disk( F ) === JSON.stringify( last ), "N stays deleted and k undone", disk( F ) );
+}
+
+//----------------------------------------------------------------------------//
 section( "ANOTHER DEVICE'S FILE THERE: STILL A CONFLICT" );
 {
     const F = "files/other.txt";
