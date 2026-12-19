@@ -1,7 +1,7 @@
 <!-- This is an admin/ops tool, not a user-facing app - it will never be
      translated into any language other than English. -->
 <!-- admin.html - Nayive admin panel: create/rename/edit/delete users, the admin
-     account, the web sites folder, the Language app's engines and an SSH terminal - one tab each. Open with no login only until an
+     account, the web sites folder, the Language app's engines, the Assistant and an SSH terminal - one tab each. Open with no login only until an
      admin account exists; after that it asks you to sign in as that admin.
      Talks to /api/admin.
      NO timezone here: a timezone belongs to a person, so each account picks its
@@ -77,6 +77,9 @@
     <script src="shared/ayni/ayni-passkey.js" defer></script>
     <script src="shared/login-passkeys.js" defer></script>
     <script src="ssh/ssh-tab.js" defer></script>
+    <!-- The Assistant tab: the language model and who has it (server/go/api_assistant.go). -->
+    <script src="assistant/providers.js" defer></script>
+    <script src="assistant/admin.js" defer></script>
 
     <style>
         /* Base reset + fonts from ../shared/app.css. Standalone admin panel -
@@ -170,6 +173,48 @@
         th.col-act .row-acts { width: 44px; margin-left: auto; justify-content: center; }
 
         .msg  { font-size: 0.9rem; min-height: 1.3em; margin: 4px 2px 0; }
+        .asst-users td { padding: 6px 16px 6px 0; vertical-align: middle; }
+        .asst-users th { padding: 0 16px 6px 0; }
+        .asst-users .own-tag { display: block; font-size: 0.78rem; color: var(--text-dim); }
+        .asst-users.sub th:nth-child(3), .asst-users.sub td:nth-child(3) { display: none; } /* ChatGPT plan: "Who uses the plan" decides */
+        /* Admin › Assistant: the two ways to the model, the bridge's state, its set-up steps */
+        .asst-ways { display: flex; gap: 10px; margin-bottom: 16px; }
+        label.asst-way
+        {
+            flex: 1; display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+            margin: 0; font-size: inherit; color: inherit; text-transform: none; letter-spacing: normal;
+            border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px 12px;
+        }
+        label.asst-way:has(input:checked)
+        {
+            border-color: var(--accent); background: color-mix( in srgb, var(--accent) 10%, transparent );
+        }
+        .asst-way input { width: 16px; height: 16px; margin: 3px 0 0; flex: none; }
+        .asst-way b { display: block; font-size: 0.92rem; }
+        .asst-way b + span { display: block; font-size: 0.8rem; color: var(--text-dim); margin-top: 2px; line-height: 1.35; }
+        .asst-state { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 4px 12px; margin-bottom: 14px; }
+        .asst-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 0.9rem; }
+        .asst-row:last-child { border-bottom: 0; }
+        .asst-what { width: 80px; flex: none; color: var(--text-dim); font-size: 0.8rem; }
+        .asst-val { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .asst-val small { display: block; color: var(--text-dim); font-size: 0.78rem; }
+        .asst-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--text-faint); }
+        .asst-dot.ok  { background: var(--ok, var(--accent)); }
+        .asst-dot.bad { background: var(--danger); }
+        .asst-step { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+        .asst-step .n
+        {
+            width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
+            font-size: 0.78rem; font-weight: 700; background: var(--line);
+        }
+        .asst-step-body { flex: 1; min-width: 0; font-size: 0.88rem; }
+        .asst-cmd
+        {
+            display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 6px 6px 6px 10px;
+            border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg);
+        }
+        .asst-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 0.78rem; }
+        .asst-step-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0 8px; }
         .msg.ok   { color: var(--ok, var(--accent) ); }
         .msg.err  { color: var(--danger); }
         .msg:empty { min-height: 0; margin: 0; }
@@ -207,6 +252,7 @@
         @media ( max-width: 560px )
         {
             .row2 { flex-direction: column; gap: 0; }
+            .asst-ways { flex-direction: column; }
             .brand { flex-wrap: wrap; }
 
             /* A phone: one card per user. As a table it was wider than the
@@ -376,6 +422,125 @@
 
         <div class="cfg-btns">
             <button class="btn text bordered danger" type="button" id="resetBtn" data-i18n="language.reset"></button>
+        </div>
+    </section>
+
+    <!-- ASSISTANT (assistant/admin.js) ----------------------------------- -->
+    <section id="asstSec" hidden>
+        <h2>Assistant</h2>
+        <p class="hint lead">
+            The Assistant app: a language model that answers each person from their own data
+            (trips, where they were last, calendar, tasks, mail, contacts, notes, Drive's text
+            files, the weather). It only reads; mail stays unread. The model must handle tools:
+            <strong>Test</strong> checks that. Every change is saved when you leave the field.
+        </p>
+        <p class="hint lead">
+            Below is the <strong>server's model</strong>. Each person may also set their own model
+            (with their own API key) in the app's settings; theirs then answers them instead.
+        </p>
+        <p class="hint lead">
+            What leaves this server: to the model, the question, the recent conversation and
+            what the tools found; to Open-Meteo, a place name or a position rounded to ~1 km.
+        </p>
+
+        <label>Model access</label>
+        <div class="asst-ways" role="radiogroup" aria-label="Model access">
+            <label class="asst-way"><input type="radio" name="asstMode" value="sub">
+                <span><b>ChatGPT subscription</b><span>Your ChatGPT plan, through a bridge on this server. No key. The plan's limits apply.</span></span></label>
+            <label class="asst-way"><input type="radio" name="asstMode" value="key">
+                <span><b>API key</b><span>Any OpenAI-compatible provider. Paid per token.</span></span></label>
+        </div>
+
+        <!-- ChatGPT subscription: the bridge (openai-api-server-via-codex) on 127.0.0.1:18080 -->
+        <div id="asstSubBox" hidden>
+            <div class="asst-state" id="asstState">
+                <div class="asst-row"><span class="asst-what">Bridge</span>
+                    <span class="asst-val" id="asstBridge"></span>
+                    <button type="button" class="btn text bordered sm" id="asstRecheck">Check again</button></div>
+            </div>
+            <!-- Shown while the bridge does not answer: how to set it up, from the SSH tab. -->
+            <div class="asst-state" id="asstSteps" hidden>
+                <div class="asst-step"><span class="n">1</span>
+                    <div class="asst-step-body"><b>Sign in to ChatGPT</b> <span class="hint">- once</span>
+                        <div class="hint">Gets Codex (OpenAI's command line tool) and signs in. It shows a link and a code:
+                            open the link on any device where you use ChatGPT and type the code. If it says device code
+                            login is not enabled, look for that option in ChatGPT's settings (Security) and run it again.</div>
+                        <div class="asst-cmd"><code>mkdir -p ~/bin &amp;&amp; cd ~/bin &amp;&amp; curl -fsSL https://github.com/openai/codex/releases/latest/download/codex-$(uname -m)-unknown-linux-musl.tar.gz | tar xz &amp;&amp; mv codex-$(uname -m)-unknown-linux-musl codex &amp;&amp; ./codex login --device-auth</code>
+                            <button type="button" class="btn text bordered sm" data-copy>Copy</button></div></div></div>
+                <div class="asst-step"><span class="n">2</span>
+                    <div class="asst-step-body"><b>Start the bridge</b> <span class="hint">- once; it starts again by itself after a reboot</span>
+                        <div class="hint">One small program (a few MB of memory). It starts only after step 1.</div>
+                        <div class="asst-cmd"><code>cd ~/bin &amp;&amp; A=$([ "$(uname -m)" = aarch64 ] &amp;&amp; echo arm64 || echo amd64) &amp;&amp; curl -fsSL https://github.com/hotchpotch/openai-api-server-via-codex/releases/download/v0.3.0/openai-api-server-via-codex_0.3.0_linux_$A.tar.gz | tar xz openai-api-server-via-codex &amp;&amp; ./openai-api-server-via-codex start &amp;&amp; (crontab -l 2&gt;/dev/null | grep -v openai-api-server-via-codex; echo "@reboot $HOME/bin/openai-api-server-via-codex start") | crontab -</code>
+                            <button type="button" class="btn text bordered sm" data-copy>Copy</button></div></div></div>
+                <div class="asst-step-foot">
+                    <button type="button" class="btn text bordered sm" id="asstOpenSsh">Open SSH</button>
+                    <span class="hint">Then <strong>Check again</strong>. A sign-in that expired: step 1 again (the bridge
+                        sees the new one by itself; if it is not running, <code>~/bin/openai-api-server-via-codex start</code>).</span>
+                </div>
+            </div>
+            <div class="row2">
+                <div class="field">
+                    <label for="asstSubModel">Model</label>
+                    <div class="picker" id="asstSubModel"></div>
+                </div>
+                <div class="field">
+                    <label for="asstSubUser">Who uses the plan
+                        <button class="info-tip" type="button" data-help="A ChatGPT plan is for one person: only this user gets it. Everybody else must set their own model in the app's settings."></button></label>
+                    <div class="picker" id="asstSubUser"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- API key: any OpenAI-compatible provider -->
+        <div id="asstKeyBox" hidden>
+            <div class="row2">
+                <div class="field">
+                    <label for="asstProvider">Provider</label>
+                    <div class="picker" id="asstProvider"></div>
+                </div>
+                <div class="field">
+                    <label for="asstBase">Base URL
+                        <button class="info-tip" type="button" data-help="The part before /chat/completions. The provider fills it in; it can still be changed."></button></label>
+                    <input class="input" id="asstBase" type="url" inputmode="url" placeholder="https://api.example.com/v1"
+                           autocapitalize="none" autocorrect="off" spellcheck="false">
+                </div>
+            </div>
+            <div class="row2">
+                <div class="field">
+                    <label for="asstKey">API key</label>
+                    <div class="input-group">
+                        <input class="input" id="asstKey" type="password" autocomplete="new-password" placeholder="not set">
+                        <button type="button" class="btn" id="asstKeyEye" data-reveal></button>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="asstModel">Model
+                        <button class="info-tip" type="button" data-help="The list comes from the provider once the key is saved. Any other name can be typed."></button></label>
+                    <div class="picker" id="asstModel"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="field">
+            <label for="asstCap">Tokens per person and month
+                <button class="info-tip" type="button" data-help="On the server's model only: a person's own model has no cap here. Input and output tokens together. When a person reaches it, the Assistant says so and stays quiet until next month. 0 or empty: no cap."></button></label>
+            <input class="input" id="asstCap" type="number" min="0" step="10000" placeholder="no cap" style="max-width:260px">
+        </div>
+        <div class="field">
+            <div><button type="button" class="btn text bordered sm" id="asstTest">Test</button>
+                 <span class="hint" id="asstTestMsg"></span></div>
+        </div>
+        <div class="asst-state">
+            <div class="asst-row"><span class="asst-what">Last call</span>
+                <span class="asst-val" id="asstLast"></span></div>
+        </div>
+        <div class="field">
+            <label>Who has it
+                <button class="info-tip" type="button" data-help="Assistant: only the people switched on see it in their launcher and can use it; switched off, it stops at once. Server model (API key only; with the ChatGPT plan, Who uses the plan decides): whether they may use the server's model; switched off, they must set their own in the app. Tokens: this month, in / out, on the server's model and on their own."></button></label>
+            <table class="asst-users" id="asstUsersTable">
+                <thead><tr><th></th><th>Assistant</th><th>Server model</th><th>Tokens</th></tr></thead>
+                <tbody id="asstUsers"></tbody>
+            </table>
         </div>
     </section>
 
@@ -585,7 +750,7 @@
 
             var last = null;
             try { last = localStorage.getItem( TAB_KEY ); } catch ( e ) {}
-            var names = { adminSec: 'Account', sitesSec: 'Web sites', usersSec: 'Users', langSec: 'Language', sshSec: 'SSH' };
+            var names = { adminSec: 'Account', sitesSec: 'Web sites', usersSec: 'Users', langSec: 'Language', asstSec: 'Assistant', sshSec: 'SSH' };
             $( 'tabs' ).hidden = false;
             Ayni.tabs( '#tabs', { value: names[ last ] ? last : 'adminSec',
                 items: Object.keys( names ).map( function ( id ) { return { value: id, label: names[ id ], panel: $( id ) }; } ),

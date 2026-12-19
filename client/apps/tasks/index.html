@@ -688,6 +688,7 @@
                 await loadTasks();
                 maybeSyncBirthdaysToday();   // background: independent once-a-day scan of contacts.vcf
                 maybeSyncTripsToday();       // background: once-a-day "Preparar viaje a ..." from the trips
+                maybeApplyProposal();        // opened from the Assistant (?proposal=<id>): show it, apply what is ticked
             } );
         });
 
@@ -1016,6 +1017,112 @@
                 done.trips = ids;
                 saveReminded( done );
             }
+        }
+
+        //------------------------------------------------------------------------//
+        // ASSISTANT PROPOSAL (tasks.add) - opened as ?proposal=<id> from the
+        // Assistant: new tasks, and sub-tasks for a trip's "Preparar viaje a ..."
+        // task (the one whose tripReminder is that trip; made here as the trip
+        // sync makes it when it is not there - the sync then sees it). Shown in
+        // NayiveUI.proposalPick, added with this app's own code. Each element's
+        // fixed id (made by the server) gives the task's / sub-task's own id: one
+        // already in the list is "have", so applying twice adds nothing twice.
+        // `data` was written by a language model: every field is checked, and
+        // only these fields are taken.
+
+        async function maybeApplyProposal()
+        {
+            if( store.isBlocked( TASKS_FILE ) || ! readOnce )
+                return;   // tasks.json not read, or not understood: ?proposal stays for the next load
+
+            const p = await NayiveUI.proposal( [ 'tasks.add' ] );
+            if( ! p ) return;
+
+            const HEX   = /^[0-9a-f]{16,32}$/;
+            const isObj = function( o ) { return !! o && typeof o === 'object' && ! Array.isArray( o ); };
+            const str   = function( v, max ) { return typeof v === 'string' && v.trim() !== '' && v.length <= max; };
+            const list  = function( v, max ) { return v == null ? [] : Array.isArray( v ) && v.length <= max ? v : null; };
+            const item  = function( o ) { return isObj( o ) && typeof o.id === 'string' && HEX.test( o.id ) && str( o.text, 500 ); };
+            const d     = p.data;
+            const news  = list( d.tasks, 50 ), tsubs = list( d.subtasks, 100 );
+            let   bad   = ! news || ! tsubs || ! news.every( function( t )
+            {
+                const subs = item( t ) && list( t.subtasks, 100 );
+                return !! subs && subs.every( item );
+            } );
+            let trip = null;
+            if( ! bad && tsubs.length )
+            {
+                const tr = d.trip, tid = isObj( tr ) ? tr.id : null;
+                if( ! isObj( tr ) || ! ( typeof tid === 'string' ? str( tid, 200 ) : Number.isSafeInteger( tid ) ) ||
+                    ! str( tr.destination, 200 ) || typeof tr.startDate !== 'string' || ! /^\d{4}-\d{2}-\d{2}$/.test( tr.startDate ) || ! tsubs.every( item ) )
+                    bad = true;
+                else
+                    trip = { id: tid, destination: tr.destination.trim(), startDate: tr.startDate };   // id as it came: the trip's own type
+            }
+            if( bad ) { Ayni.toast( 'err', T( 'proposal.bad' ) ); return; }
+
+            // Field by field, never the model's objects; an id given twice: its first one only.
+            // Ids here are numbers (rows read them back with Number()): the element's
+            // hex id, its first 13 digits - a safe integer, the same on every apply.
+            const seen  = new Set();
+            const fresh = function( o ) { if( seen.has( o.id ) ) return false; seen.add( o.id ); return true; };
+            const pick1 = function( o ) { return { id: parseInt( o.id.slice( 0, 13 ), 16 ), text: o.text.trim() }; };
+            const newTasks = news.map( function( t )
+            {
+                return { ...pick1( t ), subtasks: ( t.subtasks || [] ).map( pick1 ) };
+            } ).filter( fresh );
+            newTasks.forEach( function( t ) { t.subtasks = t.subtasks.filter( fresh ); } );
+            const tripSubs = tsubs.map( pick1 ).filter( fresh );
+
+            // Asked of the list as it is NOW: a merge may change it while the dialog is open.
+            const taskHas  = function( id ) { return tasks.some( function( t ) { return t.id === id; } ); };
+            const subHas   = function( id ) { return tasks.some( function( t ) { return ( t.subtasks || [] ).some( function( s ) { return s.id === id; } ); } ); };
+            const prep     = function() { return trip && tasks.find( function( t ) { return t.tripReminder === trip.id; } ); };
+            const prepText = trip ? TF( 'tasks.tripReminder', { dest: trip.destination, date: trip.startDate } ) : '';
+
+            const ids = await NayiveUI.proposalPick( p.title, newTasks.map( function( t )
+            {
+                return { id: t.id, text: t.text, have: taskHas( t.id ), sub: t.subtasks.map( function( s ) { return s.text; } ).join( ' · ' ) };
+            } ).concat( tripSubs.map( function( s )
+            {
+                const pt = prep();
+                return { id: s.id, text: s.text, have: subHas( s.id ), sub: pt ? pt.text : prepText };
+            } ) ) );
+
+            if( ids === null ) return;                  // Cancel: the proposal stays open
+            if( ids.length && refuseEdit() ) return;   // read-only since it was read: nothing applied, it stays open
+
+            const picked = new Set( ids );
+            let   added  = false;
+            newTasks.forEach( function( t )
+            {
+                if( ! picked.has( t.id ) || taskHas( t.id ) ) return;
+                tasks.push( { id: t.id, text: t.text, done: false,
+                              subtasks: t.subtasks.filter( function( s ) { return ! subHas( s.id ); } )
+                                                  .map( function( s ) { return { id: s.id, text: s.text, done: false }; } ) } );
+                added = true;
+            } );
+            const go = tripSubs.filter( function( s ) { return picked.has( s.id ) && ! subHas( s.id ); } );
+            if( go.length )
+            {
+                let pt = prep();
+                if( ! pt )
+                {
+                    pt = { id: newId(), text: prepText, done: false, subtasks: [], tripReminder: trip.id };
+                    tasks.push( pt );
+                }
+                if( ! pt.subtasks ) pt.subtasks = [];
+                go.forEach( function( s ) { pt.subtasks.push( { id: s.id, text: s.text, done: false } ); } );
+                added = true;
+            }
+            if( added )
+            {
+                render();
+                saveTasks();
+                Ayni.toast( 'ok', T( 'proposal.applied' ) );
+            }
+            p.done( 'applied' );
         }
 
         // REMINDERS ALREADY ADDED - REMINDED_FILE, { trips: [trip ids], birthday: 'yyyy-mm-dd' }.

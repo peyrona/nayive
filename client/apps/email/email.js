@@ -97,6 +97,7 @@
     {
         E.fillIcons();
         intro();
+        NayiveUI.assistantButton( "email", document.querySelector( ".topbar [data-help-open]" ) );   // shows only for an account with the Assistant
 
         E.$( "backBtn" ).addEventListener( "click", function ()
         {
@@ -143,6 +144,8 @@
         // a notification's link: that account's Inbox (sw.js opens email/?a=<id>).
         // The launcher's search adds the tray (t), its words (q) and the
         // message found (m = its ref, mid = its Message-ID, s = its subject).
+        // an Assistant draft (?proposal=<id>): asked now, before the address is cleaned below
+        var draftAsk = window.NayiveUI ? NayiveUI.proposal( [ "mail.draft" ] ) : Promise.resolve( null );
         var ask = new URLSearchParams( location.search ), want = ask.get( "a" );
         var deep = want ? { q: ask.get( "q" ) || "", m: ask.get( "m" ), mid: ask.get( "mid" ) || "", s: ask.get( "s" ) || "" } : null;
         if( want ) { last = { acct: want, tray: ask.get( "t" ) || "inbox" }; try { history.replaceState( null, "", location.pathname ); } catch( e ) {} }
@@ -160,9 +163,32 @@
         }
         applyLast( last );
         E.showAccounts();
-        E.restoreLocal();               // compose.js: a mail not saved last time
+        var restored = E.restoreLocal();    // compose.js: a mail not saved last time
         if( deep && S.acct === want ) openAsked( deep );
+        openDraft( draftAsk, restored );
     };
+
+    // An Assistant draft (server/go/assistant_secretary.go, "mail.draft"):
+    // opened in the editor as a new mail, which saves it to Drafts its own
+    // way; the user sends it. A mail already being written (one brought back
+    // just now) is never replaced: the proposal then stays open.
+    var DRAFT_ADDR = /^[^\s@<>",;]+@[^\s@<>",;]+$/;
+    async function openDraft( draftAsk, restored )
+    {
+        var p = await draftAsk;
+        if( ! p ) return;
+        try { await restored; } catch( e ) {}
+        var d = p.data;
+        var str = function ( v, max ) { return typeof v === "string" ? v.slice( 0, max ) : ""; };
+        var addrs = function ( v ) { return ( Array.isArray( v ) ? v : [] ).filter( function ( a ) { return typeof a === "string" && DRAFT_ADDR.test( a ); } ).slice( 0, 20 ); };
+        var fill = { acct: str( d.account, 200 ), to: addrs( d.to ), cc: addrs( d.cc ), subject: str( d.subject, 300 ).replace( /[\r\n]+/g, " " ),
+                     text: str( d.text, 20000 ) };
+        if( ! fill.text.trim() ) { Ayni.toast( "err", E.T( "proposal.bad" ) ); return; }
+        if( ! S.accounts.length ) { Ayni.toast( "err", E.T( "mail.propNoAccount" ) ); return; }
+        if( E.writing() ) { Ayni.toast( "err", E.T( "mail.propBusy" ) ); return; }
+        E.compose( { mode: "new", fill: fill } );
+        p.done( "applied" );
+    }
 
     // The launcher's search result: its words in the box, the message open.
     function openAsked( d )

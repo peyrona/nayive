@@ -1046,6 +1046,15 @@ var jmapFullProps = append(append([]string{}, jmapRowProps...), "cc", "bcc", "re
 var jmapPartProps = []string{"id", "attachments", "textBody", "htmlBody"}
 
 func (p *jmapProvider) Message(ctx context.Context, ref MailRef) (MailMessage, error) {
+	return p.message(ctx, ref, true)
+}
+
+// MessagePeek is Message that leaves the message unread (the Assistant reads).
+func (p *jmapProvider) MessagePeek(ctx context.Context, ref MailRef) (MailMessage, error) {
+	return p.message(ctx, ref, false)
+}
+
+func (p *jmapProvider) message(ctx context.Context, ref MailRef, mark bool) (MailMessage, error) {
 	var msg MailMessage
 	if ref.ID == "" {
 		return msg, errMailGone
@@ -1075,7 +1084,7 @@ func (p *jmapProvider) Message(ctx context.Context, ref MailRef) (MailMessage, e
 		}
 		msg.keepRest(text(e.TypedTo), text(e.TypedCc), text(e.TypedBcc))
 	}
-	if !msg.Seen {
+	if mark && !msg.Seen {
 		if done, _, err := p.update(ctx, map[string]map[string]any{e.ID: {"keywords/$seen": true}}); err == nil && len(done) == 1 {
 			msg.Seen = true
 		}

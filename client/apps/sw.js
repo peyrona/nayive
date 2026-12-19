@@ -30,12 +30,19 @@
  */
 
 /* @generated:cache-version */
-var CACHE_VERSION = "nayive-059cc17f608b";
+var CACHE_VERSION = "nayive-de5eefeadaeb";
 /* @end */
 
 /* @generated:precache */
 var PRECACHE_SHELL = [
     "admin.html",
+    "assistant/admin.js",
+    "assistant/assistant.css",
+    "assistant/assistant.js",
+    "assistant/index.html",
+    "assistant/memory.js",
+    "assistant/providers.js",
+    "assistant/tasks.js",
     "bookmarks/bookmarks.css",
     "bookmarks/boot.js",
     "bookmarks/icons/icon-192.png",
@@ -297,6 +304,7 @@ var PRECACHE_SHELL = [
     "trips/currency.js",
     "trips/discover.js",
     "trips/drag.js",
+    "trips/expenses.js",
     "trips/fields.js",
     "trips/file-picker.js",
     "trips/helpers.js",
@@ -313,6 +321,7 @@ var PRECACHE_SHELL = [
     "trips/my-location.js",
     "trips/pdf.js",
     "trips/persistence.js",
+    "trips/proposal.js",
     "trips/public.html",
     "trips/render.js",
     "trips/route.js",

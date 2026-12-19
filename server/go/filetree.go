@@ -201,6 +201,19 @@ type scanned struct {
 	info    os.FileInfo
 }
 
+// isAssistantKeyDir is a home's data/assistant/own: the Assistant keys
+// (api_files.go asstOwnDir), which the server alone reads. No listing nor
+// search shows it. A home is told by its data/config.json, the account file.
+func isAssistantKeyDir(full string) bool {
+	asst := filepath.Dir(full)
+	data := filepath.Dir(asst)
+	if filepath.Base(full) != "own" || filepath.Base(asst) != "assistant" || filepath.Base(data) != "data" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(data, "config.json"))
+	return err == nil
+}
+
 // scan is the one directory-reading loop BuildTree and ListChildren share: the
 // entries of `fsDir` worth listing - sorted by lowercased name, skipping the
 // trash can and half-written temp files, never following symlinks. An
@@ -221,6 +234,9 @@ func scan(fsDir, relPrefix string) []scanned {
 			continue
 		}
 		full := filepath.Join(fsDir, name)
+		if e.IsDir() && isAssistantKeyDir(full) {
+			continue
+		}
 		// java: Lstat, not Stat: a symlink must be seen as the link itself.
 		// os.ReadDir's DirEntry already reports the link's own type, but its
 		// Info() is what carries size and mtime, and that is an Lstat too.
@@ -487,7 +503,7 @@ func SearchBy(roots []SearchRoot, limit int, keep func(name string, d fs.DirEntr
 			// directories: the server only ever writes temp FILES, so such a
 			// name on a folder is the user's own.
 			if d.IsDir() {
-				if strings.HasPrefix(name, ".") {
+				if strings.HasPrefix(name, ".") || isAssistantKeyDir(p) {
 					return fs.SkipDir
 				}
 			} else {
@@ -553,7 +569,7 @@ func Biggest(roots []SearchRoot, n int) []Node {
 				return nil
 			}
 			if d.IsDir() {
-				if strings.HasPrefix(name, ".") {
+				if strings.HasPrefix(name, ".") || isAssistantKeyDir(p) {
 					return fs.SkipDir
 				}
 				return nil

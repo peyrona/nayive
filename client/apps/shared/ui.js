@@ -913,7 +913,7 @@
                         return window.Ayni.confirm( { title: t( "launcher.unsavedTitle" ),
                                                           body: apps.length ? tf( "launcher.unsavedBodyApps", { n: n, apps: apps.join( ", " ) } )
                                                                             : tf( "launcher.unsavedBody", { n: n } ),
-                                                          confirm: t( "launcher.unsavedOk" ), danger: true } );
+                                                          confirm: t( "launcher.unsavedOk" ), confirmIcon: "sign-out", danger: true } );
                     } );
                 }
                 catch ( err ) {}
@@ -1148,7 +1148,220 @@
         };
     }
 
+    // ---------------------------------------------------------------------
+    // ASSISTANT BUTTON: an app's way into the Assistant, beside its "?".
+    // assistantButton( from, beside ) makes the button, hidden; it shows
+    // only when /api/assistant/me says this account has the Assistant
+    // (asked once per page: an app that rebuilds its header, as Trips does,
+    // calls it again for free). beside: the help button, to sit before it.
+    // A press opens assistant/?from=<app>: window.open is a desktop window
+    // inside the desktop (ayni-deskpage.js hookOpen), a tab elsewhere; a
+    // blocked one opens it here. A plain fetch: a 401 means no button, never
+    // the sign-in bar.
+    // ---------------------------------------------------------------------
+    var ASST_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+                   '<circle cx="12" cy="12.5" r="5"></circle><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect>' +
+                   '<rect x="18" y="10.5" width="3" height="5" rx="1.5"></rect><path d="M19.5 15.5c0 2.5-2 4.5-5.5 4.5"></path><path d="M12.5 20h1.5"></path></svg>';
+    var asstMe = null;      // the one /api/assistant/me answer of this page: true = has it
+
+    function assistantButton( from, beside )
+    {
+        var b = document.createElement( "button" );
+        b.className = "btn";
+        b.type = "button";
+        b.hidden = true;
+        b.dataset.rank = "31";             // folds into More with the "?"
+        b.innerHTML = ASST_SVG;
+        b.setAttribute( "aria-label", t( "assistant.title" ) );
+        Ayni.setTip( b, t( "assistant.title" ) );
+        b.addEventListener( "click", function ()
+        {
+            if( asstPanelOk() ) { asstPanel( from ).toggle(); return; }
+            var url = "/nayive/assistant/?from=" + encodeURIComponent( from || "" );
+            if( ! window.open( url, "_blank" ) ) Ayni.frame.owner().location.href = url;
+        } );
+        if( beside && beside.parentNode ) beside.parentNode.insertBefore( b, beside );
+
+        if( ! asstMe )
+            asstMe = fetch( "/api/assistant/me", { credentials: "same-origin", cache: "no-store" } )
+                .then( function ( r ) { return r.ok ? r.json() : null; } )
+                .then( function ( j ) { return !! ( j && j.enabled ); } )
+                .catch( function () { return false; } );
+        asstMe.then( function ( on )
+        {
+            b.hidden = ! on;
+            if( on && asstPanelOk() && asstPanelKept( from ) ) asstPanel( from ).open();   // open when the app was left with it open
+        } );
+        return b;
+    }
+
+    // In a window of the desktop the button opens a side panel instead
+    // (Ayni.dock): the Assistant's chat only (assistant/?panel=1), in a frame.
+    // Open or closed is kept per app on this device; where it sits, by
+    // Ayni.dock. The panel's ⧉ opens the whole Assistant in its own window.
+    var asstDock = null;    // the panel of this page, made at its first use
+
+    function asstPanelOk()
+    {
+        return !! ( window.Ayni && Ayni.frame && Ayni.frame.windowed && Ayni.dock );
+    }
+
+    function asstPanelKept( from )
+    {
+        try { return localStorage.getItem( "nayive-assistant-panel-" + from ) === "1"; } catch( _ ) { return false; }
+    }
+
+    function asstPanelKeep( from, on )
+    {
+        try { localStorage.setItem( "nayive-assistant-panel-" + from, on ? "1" : "0" ); } catch( _ ) {}
+    }
+
+    function asstPanel( from )
+    {
+        if( asstDock ) return asstDock;
+        var q = "?from=" + encodeURIComponent( from || "" );
+        var el = document.createElement( "aside" );
+        el.className = "as-dock";
+        el.hidden = true;
+        el.setAttribute( "aria-label", t( "assistant.title" ) );
+        el.innerHTML = '<div class="dock-grip">' + Ayni.icon( "grip" ) +
+                       '<span class="dock-title"></span>' +
+                       '<button class="btn sm" type="button" data-full>' + Ayni.icon( "window" ) + '</button>' +
+                       '<button class="btn sm" type="button" data-dock-close>' + Ayni.icon( "close" ) + '</button></div>';
+        el.querySelector( ".dock-title" ).textContent = t( "assistant.title" );
+        var full = el.querySelector( "[data-full]" ), shut = el.querySelector( "[data-dock-close]" );
+        full.setAttribute( "aria-label", t( "assistant.openFull" ) );
+        Ayni.setTip( full, t( "assistant.openFull" ) );
+        shut.setAttribute( "aria-label", t( "ui.close" ) );
+        Ayni.setTip( shut, t( "ui.close" ) );
+        full.addEventListener( "click", function () { window.open( "/nayive/assistant/" + q, "_blank" ); } );
+        var frame = document.createElement( "iframe" );
+        frame.title = t( "assistant.title" );
+        el.appendChild( frame );
+        document.body.appendChild( el );
+        document.documentElement.classList.add( "has-as-dock" );
+        var d = Ayni.dock( el, { key: "nayive.assistant.dock", edge: "right", onClose: function () { asstPanelKeep( from, false ); } } );
+        asstDock = {
+            open:   function () { if( ! frame.src ) frame.src = "/nayive/assistant/" + q + "&panel=1"; d.open(); asstPanelKeep( from, true ); },
+            toggle: function () { if( d.isOpen ) d.close(); else asstDock.open(); }
+        };
+        return asstDock;
+    }
+
+    // ---------------------------------------------------------------------
+    // ASSISTANT PROPOSALS - the Assistant proposes, the app that owns the
+    // data shows it and applies it with its own code (server/go/
+    // assistant_propose.go). The server never writes trip.json, tasks.json
+    // nor calendar.ics.
+    //
+    // proposal( types ) - the proposal this page was opened for
+    // (?proposal=<id>), or null. The parameter is taken off the address at
+    // once, so a reload does not ask again. A proposal of another type, gone
+    // or unreadable: said in a toast, null. The answer is the server's
+    // { id, type, title, status, data } plus done( result ): POST .../done
+    // with "applied" (default) or "dismissed"; it answers true when saved.
+    // What is in `data` was written by a language model from mails and web
+    // pages: the app checks every field before it uses it.
+    //
+    // proposalPick( title, items ) - the "show and apply" dialog: one tick per
+    // item ({ id, text, sub, have }), all new ones ticked; have = already
+    // there (shown, not tickable). Answers the ticked ids, [] when nothing is
+    // new (said in a toast), null on Cancel.
+    // ---------------------------------------------------------------------
+    var PROPOSAL_ID = /^[0-9a-f]{16,32}$/;
+
+    function proposal( types )
+    {
+        var params = new URLSearchParams( location.search ), id = params.get( "proposal" );
+        if( id === null ) return Promise.resolve( null );
+        params.delete( "proposal" );
+        var rest = params.toString();
+        try { history.replaceState( history.state, "", location.pathname + ( rest ? "?" + rest : "" ) + location.hash ); } catch( _ ) {}
+        if( ! PROPOSAL_ID.test( id ) ) return Promise.resolve( null );
+
+        var url = "/api/assistant/proposal/" + id;
+        return fetch( url, { credentials: "same-origin", cache: "no-store" } )
+            .then( function ( r ) { return r.ok ? r.json() : null; } )
+            .catch( function () { return null; } )
+            .then( function ( p )
+            {
+                if( ! p || p.id !== id ) { Ayni.toast( "err", t( "proposal.gone" ) ); return null; }
+                if( types.indexOf( p.type ) < 0 || ! p.data || typeof p.data !== "object" || Array.isArray( p.data ) )
+                {
+                    Ayni.toast( "err", t( "proposal.bad" ) );
+                    return null;
+                }
+                p.done = function ( result )
+                {
+                    return fetch( url + "/done", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+                                                   body: JSON.stringify( { result: result || "applied" } ) } )
+                        .then( function ( r ) { return r.ok; } )
+                        .catch( function () { return false; } );
+                };
+                return p;
+            } );
+    }
+
+    function proposalPick( title, items )
+    {
+        if( ! items.some( function ( it ) { return ! it.have; } ) )
+        {
+            Ayni.toast( "ok", t( "proposal.none" ) );
+            return Promise.resolve( [] );
+        }
+        return new Promise( function ( resolve )
+        {
+            var dl = Ayni.dialog( { title: title || t( "proposal.title" ), cls: "proposal-pick" } );
+            var lead = document.createElement( "p" );
+            lead.className = "hint";
+            lead.textContent = t( "proposal.lead" );
+            dl.body.appendChild( lead );
+
+            var boxes = [];
+            items.forEach( function ( it )
+            {
+                var row = document.createElement( "label" ), box = document.createElement( "input" );
+                row.className = "choice";
+                box.type = "checkbox";
+                box.checked = ! it.have;
+                box.disabled = !! it.have;
+                var txt = document.createElement( "span" ), main = document.createElement( "span" );
+                main.textContent = it.text;
+                txt.appendChild( main );
+                var sub = it.have ? t( "proposal.have" ) + ( it.sub ? " · " + it.sub : "" ) : it.sub;
+                if( sub )
+                {
+                    var s = document.createElement( "small" );
+                    s.className = "hint";
+                    s.textContent = sub;
+                    txt.appendChild( s );
+                }
+                row.appendChild( box );
+                row.appendChild( txt );
+                dl.body.appendChild( row );
+                boxes.push( { box: box, id: it.id } );
+            } );
+
+            var finish = function ( v ) { if( dl.close() ) resolve( v ); };
+            var cancel = Ayni.dialogButton( "close", t( "ui.cancel" ) );
+            var ok     = Ayni.dialogButton( "primary", t( "proposal.apply" ) );
+            dl.place( [ cancel, ok ] );
+            var sync = function () { ok.disabled = ! boxes.some( function ( b ) { return b.box.checked; } ); };
+            boxes.forEach( function ( b ) { b.box.addEventListener( "change", sync ); } );
+            cancel.addEventListener( "click", function () { finish( null ); } );
+            ok.addEventListener( "click", function ()
+            {
+                finish( boxes.filter( function ( b ) { return b.box.checked; } ).map( function ( b ) { return b.id; } ) );
+            } );
+            dl.dialog.addEventListener( "close", function () { finish( null ); } );
+            dl.show();
+        } );
+    }
+
     window.NayiveUI = {
+        proposal:     proposal,       // the Assistant proposal this page was opened for (?proposal=<id>), or null
+        proposalPick: proposalPick,   // its "show and apply" dialog: the ticked item ids, [] nothing new, null Cancel
+        assistantButton: assistantButton, // the Assistant's button beside an app's "?" (from = the app)
         ocr:            ocr,              // Read text for AyniPhoto.review: { langs, lang, setLang, recognize }
         refuseOfficeLocked: refuseOfficeLocked,   // Write / Calc: an Office password file, said and refused
         loginRedirect:  loginRedirect,   // to the sign-in page and back here (AyniNet.loginRedirect too)

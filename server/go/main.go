@@ -206,6 +206,12 @@ func main() {
 	loops.Go(ctx, server.chat.RunExpiry)
 	// Chat's scheduled texts ("Schedule message"), sent when their time comes.
 	loops.Go(ctx, server.chat.RunLater)
+	// The Assistant's own notices: morning, evening, before a trip and its stages (assistant_schedule.go).
+	loops.Go(ctx, server.assistant.RunNotices)
+	// The Assistant's scheduled tasks: the user's own questions at set times (assistant_tasks.go).
+	loops.Go(ctx, server.assistant.RunTasks)
+	// The Assistant reads new booking mails, when the user switched it on (assistant_bookings.go).
+	loops.Go(ctx, server.assistant.RunBookings)
 	// eMail: every account's unread count, for the launcher's badge.
 	loops.Go(ctx, server.mail.RunPoller)
 	// eMail: the Trash deletes for good what is older than each user's days.

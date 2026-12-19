@@ -14,6 +14,7 @@ await Ayni.i18n.ready;
 // INITIALIZATION
 
 wireStaticUI();
+NayiveUI.assistantButton( 'drive', document.querySelector( '.topbar [data-help-open]' ) );   // shows only for an account with the Assistant
 _tryAutoAccess_();
 
 async function _tryAutoAccess_()

@@ -9,6 +9,9 @@ node tools/data-safety-test/run.mjs --go-only  # only the Go tests
 Needs Go (`GO=/path/to/go`, default `~/sdk/go1.27.1/bin/go`) and `/usr/bin/chromium`. Nothing of the
 real `store/` is touched: every test builds `server/go` into a scratch run-root in `/tmp`.
 
+At the end `run.mjs` writes `REPORT.txt` here: only what failed (each FAIL line under its section,
+the Go `--- FAIL` blocks, or the last 40 lines of a test that crashed). Rewritten on every run.
+
 This suite guards every path that writes, moves or deletes user data (the "sealed" code). It MUST be
 green before and after any change to that code.
 

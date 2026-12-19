@@ -382,3 +382,17 @@ input:disabled { opacity: 0.5; cursor: not-allowed; }
               color: var(--text); }
 .loc-master.on { border-color: var(--accent); }
 .loc-master + .loc-app { margin-top: 16px; }
+
+/* Expenses (expenses.js): one row per expense - what and day on the left, the amount on the right - then the totals */
+.exp-list { display: flex; flex-direction: column; gap: 6px; }
+.exp-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; cursor: pointer;
+           background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; color: var(--text); }
+.exp-row:hover { border-color: color-mix(in srgb, var(--text) 24%, transparent); }
+.exp-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.exp-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-sub { color: var(--text-dim); font-size: 0.78rem; }
+.exp-amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.exp-total { text-align: right; font-size: 0.86rem; padding: 8px 2px 0; font-weight: 600; }
+.exp-eur { font-weight: 400; color: var(--text-dim); padding-top: 2px; padding-bottom: 14px; }
+.exp-eur.approx { color: var(--warn, var(--text-dim)); }
+.exp-dialog .exp-money { display: grid; grid-template-columns: 1fr 6.5em; gap: 10px; }

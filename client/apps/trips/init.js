@@ -74,7 +74,9 @@ Ayni.i18n.ready.then( function()
     // Probe the API, then load. On a failed probe the shared helper bounces to the
     // sign-in page only when we are really online with nothing cached; otherwise it
     // opens on the local cache and the store syncs once the connection is back.
-    AyniBoot.boot( store, loadTrips );
+    // Then an Assistant proposal this page was opened for (proposal.js) - not
+    // awaited: its dialog must not hold the boot.
+    AyniBoot.boot( store, function() { return loadTrips().then( function() { applyTripProposal(); } ); } );
 });
 
 function refreshLiveClocks()

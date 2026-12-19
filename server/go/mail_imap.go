@@ -759,6 +759,15 @@ func (p *imapProvider) selectRef(c *imapclient.Client, ref MailRef) error {
 // then every body leaf - each read up to mailBodyMax (more: msg.Cut) - and
 // marks it read.
 func (p *imapProvider) Message(ctx context.Context, ref MailRef) (MailMessage, error) {
+	return p.message(ctx, ref, true)
+}
+
+// MessagePeek is Message that leaves the message unread (the Assistant reads).
+func (p *imapProvider) MessagePeek(ctx context.Context, ref MailRef) (MailMessage, error) {
+	return p.message(ctx, ref, false)
+}
+
+func (p *imapProvider) message(ctx context.Context, ref MailRef, mark bool) (MailMessage, error) {
 	var msg MailMessage
 	err := p.do(ctx, func(c *imapclient.Client) error {
 		if err := p.selectRef(c, ref); err != nil {
@@ -828,7 +837,7 @@ func (p *imapProvider) Message(ctx context.Context, ref MailRef) (MailMessage, e
 			}
 		}
 
-		if !msg.Seen {
+		if mark && !msg.Seen {
 			err := c.Store(uid, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true,
 				Flags: []imap.Flag{imap.FlagSeen}}, nil).Close()
 			if err == nil {

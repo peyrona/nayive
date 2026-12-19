@@ -685,6 +685,9 @@ func (s *Server) zipSources(role, user string, virts []string) (items []zipSourc
 			if d.IsDir() && config != "" && filepath.Join(src.Root, filepath.FromSlash(p)) == config {
 				return fs.SkipDir // G1: the admin's base dir packs everything but config/
 			}
+			if d.IsDir() && s.inHomeDir(filepath.Join(src.Root, filepath.FromSlash(p)), asstOwnDir) {
+				return fs.SkipDir // nor the Assistant keys (api_files.go inConfig)
+			}
 			isDir := d.IsDir()
 			if !isDir && (!d.Type().IsRegular() || isTempName(d.Name()) || isLinkName(d.Name())) {
 				return nil // a link, a device, a half-written temp, a Drive shortcut (links.go)

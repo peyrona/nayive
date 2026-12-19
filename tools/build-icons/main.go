@@ -65,6 +65,12 @@ var glyphs = []glyph{
 	{name: "email", svg: "<rect x='2' y='4' width='20' height='16' rx='2'></rect>" +
 		"<polyline points='22 6 12 13 2 6'></polyline>"},
 	{name: "bookmarks", svg: "<path d='M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'/>"},
+	{name: "assistant", svg: "<circle cx='12' cy='12.5' r='5'></circle>" +
+		"<path d='M4.5 11a7.5 7.5 0 0 1 15 0'></path>" +
+		"<rect x='3' y='10.5' width='3' height='5' rx='1.5'></rect>" +
+		"<rect x='18' y='10.5' width='3' height='5' rx='1.5'></rect>" +
+		"<path d='M19.5 15.5c0 2.5-2 4.5-5.5 4.5'></path>" +
+		"<path d='M12.5 20h1.5'></path>"},
 	{name: "calculator", svg: "<rect x='4' y='2' width='16' height='20' rx='2'></rect>" +
 		"<line x1='8' y1='6' x2='16' y2='6'></line>" +
 		"<line x1='16' y1='14' x2='16' y2='18'></line>" +

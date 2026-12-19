@@ -46,6 +46,7 @@ type Server struct {
 	ssh       *SSHHub        // the Admin panel's SSH tab (ssh_passkey.go, ssh_term.go)
 	loginPK   *LoginPasskeys // sign in with a passkey (login_passkey.go)
 	sos       *Sos           // SOS button and "no sign of life" alerts (sos.go)
+	assistant *Assistant     // the Assistant app's language model (assistant.go)
 
 	// watchCtx is done once the server shuts down: it ends every /api/watch
 	// wait at once (api_watch.go).
@@ -110,6 +111,8 @@ func NewServer(cfg *Config, log Logger) (*Server, error) {
 		sos:       NewSos(cfg.ConfigDir, log),
 		scheme:    "http",
 	}
+	s.assistant = NewAssistant(s)
+	s.mail.onNewMail = s.assistant.mailArrived // bookings read from new mail (assistant_bookings.go)
 	s.chat.Hook(s.devices)
 	s.devices.HookPush(users, push) // the app's phones get pushes too (push_app.go)
 
@@ -317,6 +320,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/download", s.apiDownload)          // Drive's "Download": a file, or a zip made on the fly
 	mux.HandleFunc("/api/bookmarks/{what}", s.apiBookmarks) // a site's icon, a page's title
 	mux.HandleFunc("/api/translate/{what}", s.apiTranslate) // Language: Mozilla's model files (api_translate.go)
+
+	// --- the Assistant app, and its Admin tab (api_assistant.go) -----------
+	mux.HandleFunc("/api/assistant/{rest...}", s.apiAssistant)
 
 	// Anything else under /api/ is a 404 in JSON, never an HTML error page: the
 	// browser apps parse every /api/ answer as JSON.

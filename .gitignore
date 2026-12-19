@@ -73,3 +73,6 @@ __pycache__/
 /android/.kotlin/
 /android/build/
 /android/app/build/
+
+# The data-safety suite rewrites this on every run (what failed).
+/tools/data-safety-test/REPORT.txt

@@ -1,0 +1,238 @@
+/* assistant.css - Assistant: the conversation, the "thinking" line, the box
+   to write in, and the debug view under an answer. The header, buttons,
+   switch and fields are shared/app.css's and Ayni's. */
+
+.app { height: 100vh; height: 100dvh; }
+
+/* The side panel of an app's desktop window (?panel=1): the chat only */
+.as-panel .topbar  { display: none; }
+.as-panel .as-page { max-width: none; }
+
+.as-page
+{
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 860px;
+    margin: 0 auto;
+}
+
+.as-log
+{
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3) max(var(--space-3), env(safe-area-inset-right)) var(--space-3) max(var(--space-3), env(safe-area-inset-left));
+}
+
+.as-hint { color: var(--text-dim); text-align: center; margin: auto var(--space-4); max-width: 46ch; align-self: center; }
+.as-off  { color: var(--text); }
+.as-setup { color: var(--text); font-weight: 600; background: var(--accent-soft); border-radius: var(--radius-s); padding: 8px 12px; }
+
+/* one message: mine on the right, the Assistant's on the left */
+.as-msg
+{
+    max-width: min(88%, 70ch);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-l);
+    background: var(--card);
+    box-shadow: var(--elev-card);
+    align-self: flex-start;
+}
+.as-msg.me     { align-self: flex-end; background: var(--accent-soft); }
+.as-msg.failed { box-shadow: inset 0 0 0 1px var(--warn); }
+.as-text       { white-space: pre-wrap; overflow-wrap: anywhere; }
+.as-when       { font-size: 0.72rem; color: var(--text-faint); margin-top: 4px; text-align: right; }
+
+/* "Thinking…", with three dots that breathe (still when less motion is asked) */
+.as-thinking { display: flex; align-items: center; gap: 8px; color: var(--text-dim); margin: 0 var(--space-3) var(--space-2); }
+.as-dots, .as-dots::before, .as-dots::after
+{
+    width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block;
+    animation: as-breathe 1.2s infinite ease-in-out;
+}
+.as-dots { position: relative; margin: 0 12px; animation-delay: .2s; }
+.as-dots::before, .as-dots::after { content: ""; position: absolute; top: 0; }
+.as-dots::before { left: -10px; animation-delay: 0s; }
+.as-dots::after  { left: 10px;  animation-delay: .4s; }
+@keyframes as-breathe { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .as-dots, .as-dots::before, .as-dots::after { animation: none; opacity: .6; } }
+
+/* the box to write in, two buttons tall; at its right camera + mic on one row, a wide Send under them.
+   Rows: the photo chip, a filler that takes what the growing box adds, the two button rows. */
+.as-composer
+{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: auto 1fr auto auto;
+    gap: 0 var(--space-2);   /* no row gap: the empty filler row would add one; margins below space the rows */
+    padding: var(--space-2) max(var(--space-3), env(safe-area-inset-right)) max(var(--space-2), env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
+    border-top: 1px solid var(--line);
+}
+.as-composer[hidden] { display: none; }
+.as-composer textarea { grid-column: 1; grid-row: 2 / 5; resize: none; max-height: 33vh; min-height: 100%; }   /* 100%: its rows, at least the two buttons */
+.as-composer #photoBtn { grid-column: 2; grid-row: 3; }
+.as-composer #micBtn   { grid-column: 3; grid-row: 3; }
+.as-composer #sendBtn  { grid-column: 2 / 4; grid-row: 4; justify-self: center; margin-top: var(--space-2);
+                         aspect-ratio: 1; width: auto; padding: 0; border-radius: 50%; }   /* round, centred under camera + mic */
+.as-composer:has(#micBtn[hidden]) #sendBtn { grid-column: 2; }   /* no mic: under the camera alone */
+.as-composer #sendBtn .icon { --icon: 24px; }
+/* the text read from a photo, waiting for the next question */
+.as-photo-chip { grid-column: 1 / -1; grid-row: 1; margin-bottom: var(--space-2); display: flex; align-items: center; gap: var(--space-1, 4px); min-width: 0;
+                 font-size: 0.85rem; color: var(--text-dim); }
+.as-photo-chip[hidden] { display: none; }
+.as-photo-chip > span:nth-child(2) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a question's photo text, under its label */
+.as-photo-text { margin-top: var(--space-1, 4px); padding-left: var(--space-2, 8px); border-left: 2px solid var(--line); }
+/* the microphone while it listens */
+.as-mic.listening { color: var(--danger); animation: as-breathe 1.6s infinite ease-in-out; }
+@media (prefers-reduced-motion: reduce) { .as-mic.listening { animation: none; } }
+
+/* the debug view of one answer */
+.as-trace           { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px dashed var(--line); font-size: 0.8rem; color: var(--text-dim); }
+.as-trace-sum       { font-weight: 600; }
+.as-trace-call      { margin-top: 2px; }
+.as-trace-call.failed { color: var(--warn); }
+.as-trace-tool      { margin-top: 4px; }
+.as-trace-tool summary { cursor: pointer; font-family: var(--font-mono); overflow-wrap: anywhere; }
+.as-trace-tool pre  { margin: 4px 0 0; padding: var(--space-2); max-height: 260px; overflow: auto; background: var(--card2); border-radius: var(--radius-s); font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* how sure an answer is: five dots, warmer when low */
+.as-conf                 { margin-right: 8px; letter-spacing: 1px; color: var(--ok, var(--accent)); }
+.as-conf[data-level="0"],
+.as-conf[data-level="1"],
+.as-conf[data-level="2"] { color: var(--warn); }
+.as-more                 { margin-top: var(--space-2); }
+
+/* (i) usage and problems: a red dot on the button while something is wrong */
+#infoBtn { position: relative; }
+#infoBtn.has-problem::after
+{
+    content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--danger); border: 2px solid var(--card);
+}
+.as-info { display: flex; flex-direction: column; gap: 12px; }
+.as-info h3 { margin: 0 0 4px; font-size: 0.8rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.as-info p { margin: 0; line-height: 1.4; }
+.as-info .as-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--line) 35%, transparent); overflow: hidden; margin-top: 6px; }
+.as-info .as-bar > i { display: block; height: 100%; background: var(--accent); }
+.as-info .as-bar.hot > i { background: var(--danger); }
+.as-info .as-bad { color: var(--danger); }
+.as-info ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.as-info li { font-size: 0.85rem; overflow-wrap: anywhere; }
+.as-info li small { display: block; color: var(--text-dim); }
+
+/* ⚙ settings: their own language model and the debug view (close-only, Ayni's fields) */
+.as-set { gap: 10px; }
+.as-set h3 { margin: 4px 0 0; font-size: 0.8rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.as-set .hint { margin: -4px 0 0; }
+.as-set .picker, .as-set .input-group { width: 100%; }
+.as-test { display: flex; align-items: center; gap: 8px; }
+.as-note
+{
+    margin: 0; border-radius: var(--radius-s); padding: 8px 12px; font-size: 0.85rem;
+    background: color-mix( in srgb, var(--warn) 14%, transparent );
+    border: 1px solid color-mix( in srgb, var(--warn) 45%, transparent );
+}
+.as-set .as-memory { width: 100%; min-height: 8em; resize: vertical; font-family: inherit; }
+
+/* under an answer: the web pages it used, and a line it suggests remembering */
+.as-sources { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: var(--space-2); font-size: 0.8rem; }
+.as-sources > span { color: var(--text-dim); }
+.as-sources a { color: var(--accent); overflow-wrap: anywhere; }
+.as-note-line { margin: var(--space-2) 0 0; font-size: 0.85rem; font-style: italic; color: var(--text-dim); }
+
+/* A proposal under an answer (assistant.js proposalCard): kind, title, then Show and apply / Discard */
+.as-prop        { margin-top: var(--space-2); padding: var(--space-2); border: 1px solid var(--panel-border); border-radius: var(--ctl-radius); }
+.as-prop.gone, .as-prop.dismissed { color: var(--text-dim); }
+.as-prop-head   { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.as-prop-kind   { font-size: 0.8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; }
+.as-prop-title  { font-weight: 600; }
+.as-prop-acts   { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+.as-prop-state  { font-size: 0.85rem; color: var(--text-dim); }
+
+/* A notice nobody asked for (assistant_schedule.go): its label on top; ⚙'s notice switches and quiet hours */
+.as-notice      { font-size: 0.8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; margin-bottom: var(--space-1, 4px); }
+.as-set .as-quiet { display: flex; align-items: center; gap: var(--space-2); }
+.as-set .as-quiet .input-group { width: 7.5em; }
+
+/* Scheduled tasks (tasks.js): the list (switch · name + when · ▶), (+), one task's form */
+.as-tasks .as-task      { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1, 4px) 0; border-bottom: 1px solid var(--panel-border); }
+.as-tasks .as-task-main { flex: 1; display: flex; flex-direction: column; align-items: flex-start; text-align: start; min-width: 0; }
+.as-tasks .as-task-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.as-tasks .as-task-when { font-size: 0.85rem; color: var(--text-dim); }
+.as-tasks .as-task-add  { margin-top: var(--space-3, 12px); }
+.as-tasks .as-task-kind,
+.as-tasks .as-task-days { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1, 4px); margin-bottom: var(--space-2); }
+.as-tasks .as-task-kind .input { width: auto; }
+.as-tasks .as-task-days .btn { min-width: 2.5em; }
+.as-tasks .as-task-name-row { display: flex; align-items: center; gap: var(--space-2); }
+.as-tasks .as-task-name-row .input { flex: 1; min-width: 0; }
+.as-tasks h3 { margin: var(--space-1, 4px) 0; }
+.as-tasks .as-task-tools { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-1, 4px) var(--space-3, 12px); margin-bottom: var(--space-3, 12px); }
+
+/* ⚙ Settings: one tab per area (assistant.js showSettings); each pane is a column of its fields */
+.as-set .as-pane { display: flex; flex-direction: column; gap: 10px; }
+.as-set .as-pane[hidden] { display: none; }
+
+/* the "✈ Travel help" bracket over Services · Notices (placed by assistant.js placeTravel) */
+.as-set > [role="tablist"] { position: relative; padding-top: 24px; }
+.as-set .as-travel
+{
+    position: absolute; top: 4px; display: flex; align-items: center; justify-content: center; gap: 5px; padding-top: 2px;
+    border-top: 2px solid var(--accent); border-radius: 4px 4px 0 0; pointer-events: none;
+    font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent);
+}
+.as-set .as-travel .icon, .as-set .as-travel svg { width: 14px; height: 14px; }
+/* a travel pane's first line, with the plane */
+.as-set .as-for { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 0.85rem; color: var(--text-dim); }
+.as-set .as-for > svg, .as-set .as-for > .icon { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent); }
+.as-set .as-pane > .hint:first-child { margin-top: 0; }
+/* a section title with a thin line under it */
+.as-set .as-pane > h3 { padding-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+
+/* Model: the one line saying which model it uses, ok or warning */
+.as-set .as-now
+{
+    display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px; border-radius: var(--radius-m);
+    background: var(--card-head); border: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+}
+.as-set .as-now[hidden] { display: none; }
+.as-set .as-now > svg, .as-set .as-now > .icon { width: 20px; height: 20px; flex: none; color: var(--ok); }
+.as-set .as-now.warn > svg, .as-set .as-now.warn > .icon { color: var(--warn); }
+
+/* a switch or label with its value on the same row (a time, minutes, days) */
+.as-set .as-line { display: flex; align-items: center; gap: 8px; min-height: var(--ctl-h); }
+.as-set .as-line > .switch, .as-set .as-line > .as-line-lbl { flex: 1; min-width: 0; }
+.as-set .as-line .input-group { width: 7.5em; flex: none; }
+.as-set .as-line > .input { width: 5.5em; flex: none; text-align: center; }
+.as-set .as-line .as-unit { font-size: 0.85rem; color: var(--text-dim); }
+
+/* Services: one row per service (name, then a dot and its state); it opens the service's form */
+.as-set .as-svc { display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, var(--line) 45%, transparent); border-radius: var(--radius-m); overflow: hidden; }
+.as-set .as-svc-row
+{
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; min-height: 52px;
+    background: none; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
+    color: var(--text); font: inherit; text-align: start; cursor: pointer;
+}
+.as-set .as-svc-row:last-child { border-bottom: 0; }
+.as-set .as-svc-row:hover { background: var(--accent-soft); }
+.as-set .as-svc-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.as-set .as-svc-name { font-weight: 600; }
+.as-set .as-svc-state { font-size: 0.82rem; color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+.as-set .as-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex: none; }
+.as-set .as-dot.on { background: var(--ok); }
+.as-set .as-svc-row > .icon { color: var(--text-dim); }
+dialog.panel > header > .as-back { margin-right: 4px; }
+
+/* a service's prices, folded */
+.as-set .as-prices { font-size: 0.85rem; color: var(--text-dim); }
+.as-set .as-prices summary { cursor: pointer; color: var(--link); }
+.as-set .as-prices p { margin: 6px 0 0; line-height: 1.45; }
+.as-set .as-bad { color: var(--danger); }

@@ -571,6 +571,8 @@
             <button class="btn large" id="moreBtn" type="button" popovertarget="moreMenu" aria-haspopup="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
                 <span>Tools</span>
+                <!-- the Assistant's "!" (its tile is in this popup), set by the whoami script -->
+                <b class="chat-badge" id="moreAsstBadge" hidden>!</b>
             </button>
             <!-- Habits has no tile (2026-09-06): it opens inside Planner. -->
             <a class="btn large" href="games/index.html">
@@ -631,6 +633,14 @@
             <a class="btn large" href="calculator/index.html">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"></rect><line x1="8" y1="6" x2="16" y2="6"></line><line x1="16" y1="14" x2="16" y2="18"></line><path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01"></path></svg>
                 <span>Calculator</span>
+            </a>
+            <!-- Assistant (2026-12-18): only for the accounts the admin switched on;
+                 the whoami script below shows it when /api/assistant/me says so, with
+                 a red "!" on its icon while something is wrong (2026-12-19). -->
+            <a class="btn large" id="assistantTile" href="assistant/index.html" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12.5" r="5"></circle><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect><rect x="18" y="10.5" width="3" height="5" rx="1.5"></rect><path d="M19.5 15.5c0 2.5-2 4.5-5.5 4.5"></path><path d="M12.5 20h1.5"></path></svg>
+                <span>Assistant</span>
+                <b class="chat-badge" hidden>!</b>
             </a>
         </div>
 
@@ -1988,6 +1998,36 @@
                 // (login.html sends it there; this catches the start URL, a bookmark).
                 // Before sendLeft: another account's parked saves never go up as admin.
                 if( me.role === 'admin' ) { location.replace( 'admin.html' ); return; }
+
+                // The Assistant's tile: only for an account the admin switched on;
+                // a red "!" on it while something is wrong (asked again whenever
+                // the launcher comes back on screen; the server never calls the
+                // model for it).
+                var asstMe = function ()
+                {
+                    fetch( '/api/assistant/me', { credentials: 'same-origin', cache: 'no-store' } )
+                        .then( function ( r ) { return r.ok ? r.json() : null; } )
+                        .then( function ( j )
+                        {
+                            if( ! j ) return;
+                            var tile = document.getElementById( 'assistantTile' );
+                            var was = tile.hidden;
+                            tile.hidden = ! j.enabled;
+                            // the top row may have been drawn before this answer: redraw it
+                            if( was !== tile.hidden && window.NayiveBar ) NayiveBar.render();
+                            // on its tile, and on Tools, which holds the tile in its popup
+                            [ tile.querySelector( '.chat-badge' ), document.getElementById( 'moreAsstBadge' ) ].forEach( function ( badge )
+                            {
+                                if( ! badge ) return;
+                                badge.hidden = ! ( j.enabled && j.problem );
+                                if( badge.hidden ) badge.removeAttribute( 'data-tip' );
+                                else badge.setAttribute( 'data-tip', Ayni.t( 'assistant.problemTip' ) );
+                            } );
+                        } )
+                        .catch( function () {} );
+                };
+                asstMe();
+                document.addEventListener( 'visibilitychange', function () { if( ! document.hidden ) asstMe(); } );
 
                 // The ACCOUNT's language beats this device's, so a language
                 // picked on the phone lands here. adopt() reloads when it

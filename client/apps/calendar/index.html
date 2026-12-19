@@ -740,6 +740,7 @@
             {
                 await loadCalendar();
                 initFullCalendar();
+                applyProposal();
             } );
         });
 
@@ -813,6 +814,76 @@
             // calendarToIcs writes the file as it was read with only the edited
             // events changed: alarms, attendees, time zones, to-dos... all stay.
             store.write( CAL_FILE, calendarToIcs( calFile, eventDefs ) );
+        }
+
+        // ?proposal=<id> - an Assistant proposal of type calendar.add (shared/ui.js,
+        // NayiveUI.proposal). Only over a calendar.ics that was read: a blocked file
+        // says why and keeps the address, so a reload asks again. Every field came
+        // from a language model: an event that is not whole is left out. The uid is
+        // asst-<id>, so applying twice adds nothing; the zone and the length of an
+        // event with no end are those of an event added by hand (openSheetForNew).
+        async function applyProposal()
+        {
+            if( ! new URLSearchParams( location.search ).has( 'proposal' ) || refuseEdit() ) return;
+            const p = await NayiveUI.proposal( [ 'calendar.add' ] );
+            if( ! p ) return;
+
+            const str  = v => typeof v === 'string' ? v.trim() : '';
+            const day  = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test( v ) && DateTime.fromISO( v ).isValid ? v : null;
+            const hour = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test( v ) ? v : null;
+            const defs = [];
+            ( Array.isArray( p.data.events ) ? p.data.events : [] ).forEach( function( e )
+            {
+                if( ! e || typeof e !== 'object' || typeof e.id !== 'string' || ! /^[0-9a-f]{16}$/.test( e.id ) ) return;
+                if( defs.some( d => d.uid === 'asst-' + e.id ) ) return;
+                const title = str( e.title ), date = day( e.date ), time = e.time === '' ? '' : hour( e.time );
+                const endDate = e.end_date === '' || e.end_date == null ? date : day( e.end_date );
+                const endTime = e.end_time === '' || e.end_time == null ? '' : hour( e.end_time );
+                if( ! title || ! date || time === null || ! endDate || endTime === null ) return;
+
+                const def = makeEventDef();
+                def.uid = def.key = 'asst-' + e.id;
+                def.title    = title;
+                def.location = str( e.location );
+                def.notes    = str( e.notes );
+                def.floating = false;
+                def.tzid     = VIEWER_TZ;
+                def.allDay   = ! time;
+                if( def.allDay )
+                {
+                    def.start = { date, time: null };
+                    def.end   = { date: endDate < date ? date : endDate, time: null };
+                }
+                else
+                {
+                    const s = DateTime.fromISO( date + 'T' + time, { zone: VIEWER_TZ } );
+                    let   n = endTime ? DateTime.fromISO( endDate + 'T' + endTime, { zone: VIEWER_TZ } ) : null;
+                    if( ! n || n < s ) n = s.plus( { minutes: 30 } );
+                    def.start = { date, time };
+                    def.end   = { date: n.toISODate(), time: n.toFormat( 'HH:mm' ) };
+                }
+                defs.push( def );
+            } );
+            if( ! defs.length ) { Ayni.toast( 'err', T( 'proposal.bad' ) ); return; }
+
+            const have  = def => eventDefs.some( d => d.uid === def.uid );
+            const items = defs.map( def => ( { id: def.uid, text: def.title, have: have( def ),
+                sub: [ DateTime.fromISO( def.start.date ).toLocaleString( DateTime.DATE_MED ) + ( def.allDay ? '' : ' ' + def.start.time ), def.location ]
+                     .filter( Boolean ).join( ' · ' ) } ) );
+            const ids = await NayiveUI.proposalPick( p.title, items );
+            if( ids === null ) return;
+
+            // A re-read may have come in while the dialog was open: have is asked again.
+            const add = defs.filter( def => ids.indexOf( def.uid ) >= 0 && ! have( def ) );
+            if( add.length )
+            {
+                if( refuseEdit() ) return;
+                add.forEach( def => eventDefs.push( def ) );
+                refetchAll();
+                saveCalendar();
+                Ayni.toast( 'ok', T( 'proposal.applied' ) );
+            }
+            p.done( 'applied' );
         }
 
         //------------------------------------------------------------------------//

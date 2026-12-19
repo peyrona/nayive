@@ -54,6 +54,7 @@ function renderHeader()
         setBtn.addEventListener( 'click', openSettings );
         sys.appendChild( setBtn );
 
+        sys.appendChild( buildAsstBtn() );
         sys.appendChild( buildHelpBtn() );
         actions.append( tools, sys, buildSyncIndicator() );
         header.appendChild( actions );
@@ -148,6 +149,7 @@ function renderHeader()
             tools.appendChild( delBtn );
 
             // The stages help: a shared trip has none of the buttons it explains.
+            sys.appendChild( buildAsstBtn() );
             sys.appendChild( buildHelpBtn() );
         }
 
@@ -162,6 +164,13 @@ function renderHeader()
     // The "?" answers about the screen you are on (see TRIPS_INTRO).
     if( window.TRIPS_INTRO )
         Ayni.help( view === 'detail' ? TRIPS_INTRO.stages : TRIPS_INTRO.home );
+}
+
+// The Assistant's button, beside the "?": shown only for an account that
+// has the Assistant (NayiveUI.assistantButton asks once per page).
+function buildAsstBtn()
+{
+    return NayiveUI.assistantButton( 'trips' );
 }
 
 // The toolbar "?" - opens whichever card Ayni.help last picked.
@@ -478,6 +487,9 @@ function buildDetailView()
     }
 
     wrap.appendChild( itinSec.el );
+
+    // Expenses (expenses.js): the owner's only - a trip shared with us shows none
+    if( ! ro ) wrap.appendChild( buildExpensesSection( trip ) );
 
     return wrap;
 }

@@ -925,7 +925,7 @@ func (s *Server) mailWrite(w http.ResponseWriter, r *http.Request, user, acct st
 			return
 		}
 		res, ok := s.users.Resolve("user", user, p)
-		if !ok {
+		if !ok || s.inConfig(res.Abs) { // a shared Assistant key folder (api_files.go inConfig)
 			sendError(w, r, http.StatusNotFound, "no such file")
 			return
 		}

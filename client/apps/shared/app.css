@@ -396,3 +396,16 @@ html[data-win-behind] .trip-header .app-icon { opacity: 0.55; }
     /* The seek / volume sliders: the bar stays 4 px, the box a thumb can grab
        grows - and an equal negative margin keeps the layout where it was. */
 }
+
+/* The Assistant's "show and apply" dialog (ui.js NayiveUI.proposalPick): one tick
+   per item, its detail on a line of its own under the text. */
+.proposal-pick .choice       { align-items: flex-start; }
+.proposal-pick .choice small { display: block; }
+
+/* The Assistant's side panel in a desktop window (ui.js assistantButton):
+   Ayni's dock holding the chat in a frame. A floating one gets a height of
+   its own (a frame has none). Trips' page is #app, not .app: it makes room
+   the same way. */
+.as-dock > iframe                { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; display: block; background: var(--bg); }
+.as-dock[data-edge="float"]      { height: min(70vh, 560px); }
+.has-as-dock #app:not(.app)      { padding: var(--ayni-dock-top, 0px) var(--ayni-dock-right, 0px) var(--ayni-dock-bottom, 0px) var(--ayni-dock-left, 0px); box-sizing: border-box; }

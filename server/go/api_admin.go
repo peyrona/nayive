@@ -456,6 +456,8 @@ func (s *Server) adminRenameUser(w http.ResponseWriter, r *http.Request, body *a
 		s.devices.RenameUser(oldName, newName)  // their phones keep working
 		s.sos.RenameUser(oldName, newName)      // their SOS settings, and as others' contact
 		s.convert.RenameUser(oldName, newName)  // their queued videos still convert
+		// their Assistant switch and tokens follow (assistant_store.go)
+		s.assistant.RenameUser(oldName, newName)
 		s.log.Info("user renamed", "from", oldName, "to", newName)
 		sendJSON(w, r, http.StatusOK,
 			map[string]string{"message": "usuario renombrado", "name": newName})
@@ -505,6 +507,8 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request, body *a
 	s.chat.DeleteUser(name)   // their chat links; others' chats with them end
 	s.devices.DropUser(name)  // their phones' tokens die
 	s.sos.DropUser(name)      // their SOS settings, and as others' contact
+	// a new person given this name never inherits the Assistant
+	s.assistant.DropUser(name)
 	if removed != nil {
 		s.log.Error("cannot delete a user's home", "name", name, "err", removed)
 		sendError(w, r, http.StatusInternalServerError, "no se pudo borrar todo el usuario")

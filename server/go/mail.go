@@ -125,6 +125,7 @@ type MailHub struct {
 
 	newProvider func(MailAccount) MailProvider // tests swap in a fake
 	onArrived   func(user, acct string, n int) // tests watch "new mail" here (nil: the push)
+	onNewMail   func(user, acct string, n int) // besides the push: the Assistant's bookings (assistant_bookings.go); must not wait
 }
 
 func NewMailHub(cfg *Config, users *Users, push *VapidStore, log Logger) *MailHub {
@@ -707,6 +708,9 @@ func (h *MailHub) pollOne(ctx context.Context, user string, a *mailAcct) {
 			return
 		}
 		h.pushNew(ctx, user, a, arrived)
+		if h.onNewMail != nil {
+			h.onNewMail(user, a.ID, arrived)
+		}
 	}
 }
 

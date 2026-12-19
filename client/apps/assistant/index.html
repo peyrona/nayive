@@ -1,0 +1,156 @@
+<!-- index.html - Assistant: ask a language model about your own Nayive data
+     (trips, where you are, calendar, tasks, mail, contacts, notes, Drive's text
+     files, the weather). It only reads; a change it proposes is applied by the
+     app that owns the data, when the user says so. The server does the work
+     (server/go/assistant*.go, /api/assistant/...); this page shows the
+     conversation, sends a question and watches the conversation file for the
+     answer. Only for the accounts the admin switched on (Admin › Assistant). -->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <script src="../shared/i18n.js"></script>
+    <script src="../shared/ayni/ayni-i18n.js" data-dict="../shared/i18n/" data-langs="es en pt fr de"></script>
+    <script src="../shared/ayni/ayni-util.js"></script>
+    <title>Assistant</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2316A085' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12.5' r='5'/%3E%3Cpath d='M4.5 11a7.5 7.5 0 0 1 15 0'/%3E%3Crect x='3' y='10.5' width='3' height='5' rx='1.5'/%3E%3Crect x='18' y='10.5' width='3' height='5' rx='1.5'/%3E%3Cpath d='M19.5 15.5c0 2.5-2 4.5-5.5 4.5'/%3E%3Cpath d='M12.5 20h1.5'/%3E%3C/svg%3E">
+
+    <meta name="theme-color" content="#1E1F23">
+    <link rel="stylesheet" href="../shared/ayni/ayni-base.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-buttons.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-toasts.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-dialogs.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-menus.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-search.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-lists.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-help.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-fields.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-pickers.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-layout.css">
+    <link rel="stylesheet" href="../shared/theme.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-share.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-pwa.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-locker.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-status.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-shell.css">
+    <link rel="stylesheet" href="../shared/app.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-doc.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-media.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-image.css">
+    <link rel="stylesheet" href="../shared/ayni/ayni-map.css">
+    <!-- ?panel=1: the side panel of an app's desktop window (ui.js assistantButton) - the chat only -->
+    <script>if( /[?&]panel=1(&|$)/.test( location.search ) ) document.documentElement.classList.add( 'as-panel' );</script>
+    <script>try{ document.documentElement.dataset.theme = localStorage.getItem( 'ayni-theme' ) || ( matchMedia( '(prefers-color-scheme: dark)' ).matches ? 'dark' : 'light' ); var z = localStorage.getItem( 'ayni-text-size' ); if( z ) document.documentElement.style.fontSize = z + '%'; }catch( e ){}</script>
+    <script src="../shared/ayni/ayni-icons.js" defer></script>
+    <script src="../shared/ayni/ayni-base.js" defer></script>
+    <script src="../shared/ayni/ayni-icons-more.js" defer></script>
+    <script src="../shared/ayni/ayni-shell.js" defer></script>
+    <script src="../shared/ayni/ayni-status.js" defer></script>
+    <script src="../shared/ayni/ayni-share.js" defer></script>
+    <script src="../shared/ayni/ayni-upload.js" defer></script>
+    <script src="../shared/ayni/ayni-pwa.js" defer></script>
+    <script src="../shared/ayni/ayni-boot.js" defer></script>
+    <script src="../shared/ayni/ayni-buttons.js" defer></script>
+    <script src="../shared/ayni/ayni-toasts.js" defer></script>
+    <script src="../shared/ayni/ayni-dialogs.js" defer></script>
+    <script src="../shared/ayni/ayni-menus.js" defer></script>
+    <script src="../shared/ayni/ayni-search.js" defer></script>
+    <script src="../shared/ayni/ayni-lists.js" defer></script>
+    <script src="../shared/ayni/ayni-help.js" defer></script>
+    <script src="../shared/ayni/ayni-fields.js" defer></script>
+    <script src="../shared/ayni/ayni-pickers.js" defer></script>
+    <script src="../shared/ayni/ayni-layout.js" defer></script>
+    <script src="../shared/locker.js"></script>
+    <script src="../shared/ayni/ayni-locker.js"></script>
+
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <script>
+        if( 'serviceWorker' in navigator )
+            window.addEventListener( 'load', function () { navigator.serviceWorker.register( '../sw.js' ).catch( function () {} ); } );
+    </script>
+
+    <!-- before ui.js: it hands AyniNet to AyniPhoto (AyniPhotoBackend) -->
+    <script src="../shared/ayni/ayni-net.js" defer></script>
+    <script src="../shared/ui.js" defer></script>
+    <!-- A photo's text (a receipt, a menu, a sign): AyniPhoto.review + NayiveUI.ocr, in the browser only. -->
+    <script src="../shared/ayni/ayni-photo.js" defer></script>
+    <link rel="stylesheet" href="assistant.css">
+</head>
+<body>
+    <div class="app">
+        <!-- [icon] Assistant ............ | Tasks | (i) ⚙ [?] -->
+        <header class="topbar">
+            <svg class="app-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12.5" r="5"></circle><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect><rect x="18" y="10.5" width="3" height="5" rx="1.5"></rect><path d="M19.5 15.5c0 2.5-2 4.5-5.5 4.5"></path><path d="M12.5 20h1.5"></path></svg>
+            <h1 data-i18n="assistant.title"></h1>
+
+            <div class="topbar-actions" role="toolbar" data-i18n-attr="aria-label:ui.actions">
+                <div class="tb-group">
+                    <!-- Scheduled tasks (tasks.js): questions the Assistant asks itself at set times; "My day" is the first. -->
+                    <button class="btn" id="tasksBtn" type="button" hidden data-i18n-attr="data-tip:assistant.tasks, aria-label:assistant.tasks">
+                        <span class="icon" data-icon="clock"></span>
+                    </button>
+                </div>
+                <div class="tb-group tb-sys">
+                    <!-- Usage and problems: this month's tokens, the problem now, the latest failures.
+                         A red dot on it while something is wrong (as the launcher's "!"). -->
+                    <button class="btn" id="infoBtn" type="button" data-i18n-attr="data-tip:assistant.info, aria-label:assistant.info">
+                        <span class="icon" data-icon="info"></span>
+                    </button>
+                    <!-- Settings: the person's own language model and the debug view. -->
+                    <button class="btn" id="setBtn" type="button" data-i18n-attr="data-tip:ui.settings, aria-label:ui.settings">
+                        <span class="icon" data-icon="settings"></span>
+                    </button>
+                    <button class="btn" data-help-open type="button" data-i18n-attr="data-tip:ayni.help, aria-label:ayni.help">
+                        <span class="icon" data-icon="help"></span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <main class="as-page">
+            <div class="as-log" id="log" aria-live="polite">
+                <div class="as-hint" id="emptyHint" hidden>
+                    <p data-i18n="assistant.empty"></p>
+                    <p class="as-setup" data-i18n="assistant.emptySetup"></p>
+                </div>
+                <p class="as-hint as-off" id="offNote" data-i18n="assistant.off" hidden></p>
+            </div>
+            <p class="as-thinking" id="thinking" hidden><span class="as-dots"></span><span data-i18n="assistant.thinking"></span></p>
+            <form class="as-composer" id="composer" hidden>
+                <!-- The text read from a photo, sent with the next question (× drops it). -->
+                <div class="as-photo-chip" id="photoChip" hidden>
+                    <span class="icon" data-icon="camera"></span><span id="photoChipText"></span>
+                    <button class="btn sm" id="photoDrop" type="button" data-i18n-attr="data-tip:assistant.photoDrop, aria-label:assistant.photoDrop">
+                        <span class="icon" data-icon="close"></span>
+                    </button>
+                </div>
+                <textarea class="input" id="question" rows="1" maxlength="4000" enterkeyhint="send"
+                          data-i18n-attr="placeholder:assistant.placeholder, aria-label:assistant.placeholder"></textarea>
+                <!-- Speak: the browser's own speech recognition (hidden where there is none);
+                     the first use on a device shows the privacy notice. -->
+                <!-- A photo: only its text, read on this device, goes to the Assistant. -->
+                <button class="btn" id="photoBtn" type="button" data-i18n-attr="data-tip:assistant.photo, aria-label:assistant.photo">
+                    <span class="icon" data-icon="camera"></span>
+                </button>
+                <input type="file" id="photoFile" accept="image/*" hidden>
+                <button class="btn as-mic" id="micBtn" type="button" hidden data-i18n-attr="data-tip:assistant.voice, aria-label:assistant.voice">
+                    <span class="icon" data-icon="mic"></span>
+                </button>
+                <button class="btn primary" id="sendBtn" type="submit" data-i18n-attr="data-tip:assistant.send, aria-label:assistant.send">
+                    <span class="icon" data-icon="send"></span>
+                </button>
+            </form>
+        </main>
+    </div>
+
+    <script src="../shared/ayni/ayni-store.js" defer></script>
+    <script src="memory.js" defer></script>
+    <script src="providers.js" defer></script>
+    <script src="tasks.js" defer></script>
+    <script src="assistant.js" defer></script>
+</body>
+</html>

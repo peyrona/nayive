@@ -341,7 +341,7 @@ func (s *Server) filesListDir(w http.ResponseWriter, r *http.Request, role, user
 
 	default:
 		target, ok := s.users.Resolve(role, user, rel)
-		if !ok {
+		if !ok || s.inHomeDir(target.Abs, asstOwnDir) { // the Assistant keys: never listed
 			sendError(w, r, http.StatusForbidden, "forbidden")
 			return
 		}
@@ -427,7 +427,7 @@ func (s *Server) searchRootsIn(w http.ResponseWriter, r *http.Request, role, use
 		return s.searchRoots(role, user), true
 	}
 	target, ok := s.users.Resolve(role, user, in)
-	if !ok {
+	if !ok || s.inHomeDir(target.Abs, asstOwnDir) { // the Assistant keys: never searched
 		sendError(w, r, http.StatusForbidden, "forbidden")
 		return nil, false
 	}
@@ -1005,17 +1005,39 @@ func (s *Server) isServerConfig(t string) bool {
 // file API must never READ there either. It holds what a session alone must
 // not get - the SSH tab's setup code and authenticator secret, mail.key,
 // sessions.json, the app signing key. The admin panel is the way in.
+// Also a home's data/assistant/own (asstOwnDir): the Assistant keys.
 // `t` must already be resolved.
 func (s *Server) inConfig(t string) bool {
 	config, err := resolveExisting(s.cfg.ConfigDir)
-	return err == nil && t != "" && isInside(config, t)
+	return err == nil && t != "" && (isInside(config, t) || s.inHomeDir(t, asstOwnDir))
+}
+
+// asstOwnDir holds a user's own Assistant model and keys (own/key, own/
+// search-key, assistant_store.go): the server alone reads and writes it; the
+// app's ⚙ is the way in (/api/assistant/own), never shows a key.
+var asstOwnDir = []string{"data", "assistant", "own"}
+
+// inHomeDir: t is the folder sub (from the home) of some home, or inside it.
+// `t` must already be resolved.
+func (s *Server) inHomeDir(t string, sub []string) bool {
+	owner := homeOwner(s.cfg.HomesDir, t)
+	if owner == "" {
+		return false
+	}
+	home, err := resolveExisting(filepath.Join(s.cfg.HomesDir, owner))
+	if err != nil {
+		return false
+	}
+	return isInside(filepath.Join(append([]string{home}, sub...)...), t)
 }
 
 // isServerData is anything under homes/<someone>/data/chat or data/mail: the
 // Chat and eMail servers keep it in memory and write it themselves (chat.go,
 // mail.go), so a copy written, moved or trashed from Drive would only be
-// overwritten - or lose a conversation, or an account. `t` must already be
-// resolved.
+// overwritten - or lose a conversation, or an account. Also data/assistant/own
+// (asstOwnDir): a key put there from Drive would be sent to a model; and
+// data/assistant itself, so moving or binning it never carries the keys out
+// to where they can be read. `t` must already be resolved.
 func (s *Server) isServerData(t string) bool {
 	owner := homeOwner(s.cfg.HomesDir, t)
 	if owner == "" {
@@ -1024,6 +1046,9 @@ func (s *Server) isServerData(t string) bool {
 	home, err := resolveExisting(filepath.Join(s.cfg.HomesDir, owner))
 	if err != nil {
 		return false
+	}
+	if asst := filepath.Join(home, "data", "assistant"); t == asst || isInside(filepath.Join(home, filepath.Join(asstOwnDir...)), t) {
+		return true
 	}
 	for _, app := range []string{"chat", "mail"} {
 		dir := filepath.Join(home, "data", app)

@@ -95,7 +95,10 @@
     // opening
     // ---------------------------------------------------------------------
 
-    // E.compose( { mode: "new"|"reply"|"all"|"fwd", msg } )
+    // E.compose( { mode: "new"|"reply"|"all"|"fwd", msg, fill } )
+    // fill: a new mail's fields, given (an Assistant draft, email.js):
+    // { acct, to: [addr], cc: [addr], subject, text } - plain text only. It is
+    // saved to Drafts at once, the usual way (changed -> saveDraft).
     E.compose = function ( opts )
     {
         opts = opts || {};
@@ -133,6 +136,15 @@
             C.inReplyTo = msg.mid || "";
             C.references = ( msg.references || [] ).concat( msg.mid ? [ msg.mid ] : [] );
         }
+        else if( opts.fill )
+        {
+            var fl = opts.fill;
+            if( fl.acct && E.account( fl.acct ) ) C.acct = fl.acct;
+            f.to = fl.to.length ? fl.to.join( ", " ) + ", " : "";
+            f.cc = fl.cc.length ? fl.cc.join( ", " ) + ", " : "";
+            f.subject = fl.subject;
+            f.html = textHTML( fl.text + C.sig );
+        }
         else if( msg )   // forward: the text under a header, and its files
         {
             f.subject = /^(fwd?|rv):/i.test( msg.subject || "" ) ? msg.subject : "Fwd: " + ( msg.subject || "" );
@@ -147,6 +159,7 @@
             } );
         }
         show( f, fromRead );
+        if( opts.fill ) changed();
         var focus = msg && opts.mode !== "fwd" ? "cText" : "cTo";
         ed.moveCursorToStart();                         // over the signature, not under it
         setTimeout( function ()
@@ -1593,6 +1606,7 @@
     E.isComposing = function () { return !! C; };
     // the text as it goes out, plain (tools/email-test reads it)
     E.composeText = function () { return C ? plainText( E.$( "cText" ) ) : ""; };
+    E.writing = function () { return !! C; };     // a mail is being written
 
     document.addEventListener( "DOMContentLoaded", function ()
     {

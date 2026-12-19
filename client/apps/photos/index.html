@@ -3492,6 +3492,7 @@ function offerCarriedUndo()
 async function boot()
 {
     AyniPhoto.cameraWatch( showCamBtn );
+    NayiveUI.assistantButton( "photos", document.querySelector( ".topbar [data-help-open]" ) );   // shows only for an account with the Assistant
 
     if( ! DIR )
     {
