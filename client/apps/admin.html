@@ -176,7 +176,6 @@
         .asst-users td { padding: 6px 16px 6px 0; vertical-align: middle; }
         .asst-users th { padding: 0 16px 6px 0; }
         .asst-users .own-tag { display: block; font-size: 0.78rem; color: var(--text-dim); }
-        .asst-users.sub th:nth-child(2), .asst-users.sub td:nth-child(2) { display: none; } /* ChatGPT plan: "Who uses the plan" decides */
         /* Admin › Assistant: the two ways to the model, the bridge's state, its set-up steps */
         .asst-ways { display: flex; gap: 10px; margin-bottom: 16px; }
         label.asst-way
@@ -534,9 +533,9 @@
             <div class="asst-row"><span class="asst-what">Last call</span>
                 <span class="asst-val" id="asstLast"></span></div>
         </div>
-        <div class="field">
-            <label>Who has it
-                <button class="info-tip" type="button" data-help="Everybody has the Assistant. Server model (API key only; with the ChatGPT plan, Who uses the plan decides): whether they may use the server's model; switched off, they must set their own in the app. Tokens: this month, in / out, on the server's model and on their own."></button></label>
+        <div class="field" id="asstUsersField">
+            <div class="section-label" data-key="nayive.admin.asstUse"><button type="button" aria-controls="asstUsersTable">Use this month</button>
+                <button class="info-tip" type="button" data-help="Everybody has the Assistant. Server model: whether they may use the server's model; switched off, they must set their own in the app. Tokens: this month, in / out, on the server's model and on their own."></button></div>
             <table class="asst-users" id="asstUsersTable">
                 <thead><tr><th></th><th>Server model</th><th>Tokens</th></tr></thead>
                 <tbody id="asstUsers"></tbody>

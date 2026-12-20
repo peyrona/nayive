@@ -75,7 +75,7 @@
                 document.querySelectorAll( 'input[name="asstMode"]' ).forEach( function ( r ) { r.checked = r.value === mode(); } );
                 $( 'asstSubBox' ).hidden = mode() !== 'sub';
                 $( 'asstKeyBox' ).hidden = mode() !== 'key';
-                $( 'asstUsersTable' ).classList.toggle( 'sub', mode() === 'sub' );
+                $( 'asstUsersField' ).hidden = mode() === 'sub';   // ChatGPT plan: one user, nothing to show per person
 
                 $( 'asstBase' ).value = d.base_url || '';
                 pickers.provider.set( d.provider || providerOf( d.base_url ) );

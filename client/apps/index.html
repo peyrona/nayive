@@ -1999,7 +1999,7 @@
                 // Before sendLeft: another account's parked saves never go up as admin.
                 if( me.role === 'admin' ) { location.replace( 'admin.html' ); return; }
 
-                // The Assistant's tile: only for an account the admin switched on;
+                // The Assistant's tile: only for an account that has it;
                 // a red "!" on it while something is wrong (asked again whenever
                 // the launcher comes back on screen; the server never calls the
                 // model for it).
@@ -2019,7 +2019,8 @@
                             [ tile.querySelector( '.chat-badge' ), document.getElementById( 'moreAsstBadge' ) ].forEach( function ( badge )
                             {
                                 if( ! badge ) return;
-                                badge.hidden = ! ( j.enabled && j.problem );
+                                // no own model set yet ("own") is not a fault: no "!"
+                                badge.hidden = ! ( j.enabled && j.problem && j.problem !== 'own' );
                                 if( badge.hidden ) badge.removeAttribute( 'data-tip' );
                                 else badge.setAttribute( 'data-tip', Ayni.t( 'assistant.problemTip' ) );
                             } );
