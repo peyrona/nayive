@@ -22,6 +22,7 @@ One small Go program, no database, your data in plain files.
 | **Talk** | eMail, Chat with voice and video calls and translation |
 | **Plan** | Calendar, Tasks, Habits, Trips, Split (shared expenses) |
 | **Keep** | Contacts, Bookmarks, locked documents |
+| **Assistant** | an AI helper for your trips, mail and photos: it proposes, you confirm. Any OpenAI-compatible model, the server's or your own |
 | **Tools** | Calculator, Language tools, Find my devices, SOS (alerts the people you choose) |
 | **More** | Games (chess, checkers, solitaire, sudoku and more), search across all apps, your own web sites, an admin panel |
 
@@ -47,12 +48,15 @@ cd nayive
 
 Then open `http://localhost:4343/nayive/admin.html` and create the admin account.
 
+Optional packages (`sudo apt install ...`): `ffmpeg` converts uploaded videos to MP4, `libreoffice-writer-nogui libreoffice-calc-nogui` give .odt/.ods files a .docx/.xlsx twin, `poppler-utils` lets the Assistant read PDFs.
+
 <details>
 <summary>Run from source, build the zip, deploy</summary>
 
-Needs Go 1.27+.
+Needs Go 1.27+. The UI library [Ayni](https://github.com/peyrona/ayni) is a git submodule, so clone with it:
 
 ```sh
+git clone --recurse-submodules https://github.com/peyrona/nayive.git && cd nayive
 mkdir -p store/config store/homes
 cp store/config/server.example.json store/config/server.json
 cd server/go && go run . -config ../../store/config/server.json   # http://localhost:4343/nayive/
@@ -66,6 +70,7 @@ cd server/go && go run . -config ../../store/config/server.json   # http://local
 |---|---|
 | `server/go/` | the server (Go) |
 | `client/apps/` | what the browser loads |
+| `client/apps/shared/ayni/` | Ayni, the UI library (git submodule) |
 | `store/` | settings and every user's data (git-ignored) |
 | `android/` | the Android app |
 | `tools/` | build and check helpers |
