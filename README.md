@@ -15,16 +15,16 @@ One small Go program, no database, your data in plain files.
 
 ## The apps
 
-| | |
-|---|---|
-| **Files** | Drive, Photos, Music, Movies, an image editor |
-| **Office** | Write (.docx), Calc (.xlsx), Text (Markdown), quick notes |
-| **Talk** | eMail, Chat with voice and video calls and translation |
-| **Plan** | Calendar, Tasks, Habits, Trips, Split (shared expenses) |
-| **Keep** | Contacts, Bookmarks, locked documents |
-| **Assistant** | an AI helper for your trips, mail and photos: it proposes, you confirm. Any OpenAI-compatible model, the server's or your own |
-| **Tools** | Calculator, Language tools, Find my devices, SOS (alerts the people you choose) |
-| **More** | Games (chess, checkers, solitaire, sudoku and more), search across all apps, your own web sites, an admin panel |
+<table>
+<tr><td><b>Files</b></td><td>Drive, Photos, Music, Movies, an image editor</td></tr>
+<tr><td><b>Office</b></td><td>Write (.docx), Calc (.xlsx), Text (Markdown), quick notes</td></tr>
+<tr><td><b>Talk</b></td><td>eMail, Chat with voice and video calls and translation</td></tr>
+<tr><td><b>Plan</b></td><td>Calendar, Tasks, Habits, Trips, Split (shared expenses)</td></tr>
+<tr><td><b>Keep</b></td><td>Contacts, Bookmarks, locked documents</td></tr>
+<tr><td>✨ <b>Assistant</b></td><td><b>New:</b> an AI helper for your trips, mail and photos: it proposes, you confirm. Any OpenAI-compatible model, the server's or your own</td></tr>
+<tr><td><b>Tools</b></td><td>Calculator, Language tools, Find my devices, SOS (alerts the people you choose)</td></tr>
+<tr><td><b>More</b></td><td>Games (chess, checkers, solitaire, sudoku and more), search across all apps, your own web sites, an admin panel</td></tr>
+</table>
 
 ## Why Nayive
 
