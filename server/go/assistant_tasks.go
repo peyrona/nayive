@@ -358,8 +358,7 @@ func (a *Assistant) RunTasks(ctx context.Context) {
 }
 
 func (a *Assistant) runDueTasks(ctx context.Context, now time.Time) {
-	c, _ := a.config()
-	for _, user := range c.Users {
+	for _, user := range a.srv.users.ListUserNames() {
 		all, _, err := a.readTasks(user)
 		if err != nil {
 			continue

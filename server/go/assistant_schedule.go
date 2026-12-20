@@ -294,22 +294,25 @@ func (n *asstNoticer) safeTick(ctx context.Context, now time.Time) {
 	n.tick(ctx, now)
 }
 
-// tick gives what is due at `now` to every user switched on.
+// tick gives what is due at `now` to every user with a model set (the
+// server's, or their own): without one a notice could only fail.
 func (n *asstNoticer) tick(ctx context.Context, now time.Time) {
-	c, _ := n.a.config()
-	names := n.a.srv.users.ListUserNames()
-	for user := range n.pending {
-		if !slices.Contains(c.Users, user) {
-			delete(n.pending, user) // switched off meanwhile: forgotten
+	var names []string
+	for _, user := range n.a.srv.users.ListUserNames() {
+		if n.a.source(user).unset == "" {
+			names = append(names, user)
 		}
 	}
-	for _, user := range c.Users {
+	for user := range n.pending {
+		if !slices.Contains(names, user) {
+			delete(n.pending, user) // gone or no model meanwhile: forgotten
+		}
+	}
+	for _, user := range names {
 		if ctx.Err() != nil {
 			return
 		}
-		if slices.Contains(names, user) {
-			n.user(ctx, user, now)
-		}
+		n.user(ctx, user, now)
 	}
 }
 

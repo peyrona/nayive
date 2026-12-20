@@ -192,12 +192,12 @@ func TestAssistantNotices(t *testing.T) {
 		t.Errorf("the morning did not move to 07:00: %+v", p)
 	}
 
-	// Switched off by the admin: nothing.
-	a.editConfig(func(c *asstConfig) { c.Users = nil })
+	// No model set: nothing.
+	a.editConfig(func(c *asstConfig) { c.Model = "" })
 	before = fake.count()
 	n.tick(ctx, at("2027-05-11", "08:00", azores))
 	if fake.count() != before {
-		t.Fatalf("a notice for a user switched off")
+		t.Fatalf("a notice for a user with no model")
 	}
 }
 

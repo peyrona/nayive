@@ -155,9 +155,9 @@ func TestAssistantPropose(t *testing.T) {
 	if conv.Proposals[st].Status != "applied" || conv.Proposals[ev].Status != "dismissed" {
 		t.Errorf("states = %+v", conv.Proposals)
 	}
-	// another user (switched off) cannot read it
+	// another user cannot read it
 	beto := asstClient(t, ts.URL, "beto", "xyz")
-	if code, _ := asstCall(t, beto, "GET", ts.URL+"/api/assistant/proposal/"+st, ""); code != 403 {
+	if code, _ := asstCall(t, beto, "GET", ts.URL+"/api/assistant/proposal/"+st, ""); code != 404 {
 		t.Errorf("another user read a proposal: %d", code)
 	}
 	// nothing of Trips was written

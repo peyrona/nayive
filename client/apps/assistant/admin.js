@@ -1,6 +1,6 @@
 /* assistant/admin.js - Admin › Assistant: how the model is reached (the
  * admin's ChatGPT plan through the local bridge, or an API key), the model,
- * the monthly token cap, the Test button, and who has the Assistant.
+ * the monthly token cap, the Test button, and who may use the server's model.
  * Talks to /api/assistant/admin (server/go/api_assistant.go). The key is
  * never shown: the server only says whether one is stored. English only, as
  * the rest of the admin panel. */
@@ -166,20 +166,19 @@
             var tr = document.createElement( 'tr' );
             var name = document.createElement( 'td' );
             name.textContent = u.name;
-            if( u.enabled && u.own )
+            if( u.own )
             {
                 var tag = document.createElement( 'span' );
                 tag.className = 'own-tag';
                 tag.textContent = 'uses their own model';
                 name.appendChild( tag );
             }
-            var on = switchCell( 'Assistant for ' + u.name, u.enabled, function ( v ) { return post( { action: 'user', name: u.name, enabled: v } ); } );
             var server = switchCell( 'Server model for ' + u.name, u.server, function ( v ) { return post( { action: 'user', name: u.name, server: v } ); } );
             var use = document.createElement( 'td' );
             use.className = 'hint';
             var n = function ( x ) { return ( x || 0 ).toLocaleString(); };
             use.textContent = n( u.in ) + ' / ' + n( u.out ) + ( u.own_in || u.own_out ? ' · own ' + n( u.own_in ) + ' / ' + n( u.own_out ) : '' );
-            tr.append( name, on, server, use );
+            tr.append( name, server, use );
             body.appendChild( tr );
         } );
     }

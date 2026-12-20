@@ -339,13 +339,9 @@ func (a *Assistant) config() (asstConfig, string) {
 	return c, strings.TrimSpace(string(key))
 }
 
-// enabled: the admin switched the Assistant on for this user.
+// enabled: every regular user has the Assistant.
 func (a *Assistant) enabled(user string) bool {
-	if user == "" {
-		return false
-	}
-	c, _ := a.config()
-	return slices.Contains(c.Users, user)
+	return user != "" && slices.Contains(a.srv.users.ListUserNames(), user)
 }
 
 // monthUse is user's tokens this month.

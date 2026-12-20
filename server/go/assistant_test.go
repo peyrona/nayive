@@ -46,7 +46,7 @@ func asstCall(t *testing.T, c *http.Client, method, url, body string) (int, stri
 func TestAssistantGates(t *testing.T) {
 	_, ts, _ := newTestServer(t)
 	nobody := asstClient(t, ts.URL, "", "")
-	ana := asstClient(t, ts.URL, "ana", "abc") // a user nobody switched on
+	ana := asstClient(t, ts.URL, "ana", "abc") // every user has the Assistant
 	admin := asstClient(t, ts.URL, "jefe", "secreto")
 
 	userRoutes := []struct{ method, path, body string }{
@@ -61,9 +61,6 @@ func TestAssistantGates(t *testing.T) {
 		if code, _ := asstCall(t, nobody, r.method, ts.URL+r.path, r.body); code != 401 {
 			t.Errorf("%s %s with no session = %d, want 401", r.method, r.path, code)
 		}
-		if code, _ := asstCall(t, ana, r.method, ts.URL+r.path, r.body); code != 403 {
-			t.Errorf("%s %s by a user switched off = %d, want 403", r.method, r.path, code)
-		}
 		if code, _ := asstCall(t, admin, r.method, ts.URL+r.path, r.body); code != 403 {
 			t.Errorf("%s %s by the admin = %d, want 403", r.method, r.path, code)
 		}
@@ -76,20 +73,11 @@ func TestAssistantGates(t *testing.T) {
 			t.Errorf("%s admin by a user = %d, want 403", m, code)
 		}
 	}
-	if code, body := asstCall(t, ana, "GET", ts.URL+"/api/assistant/me", ""); code != 200 || !strings.Contains(body, `"enabled":false`) {
-		t.Errorf("me for a user switched off = %d %s", code, body)
-	}
-
-	// switched on by the admin: in; switched off again: out at once
-	if code, body := asstCall(t, admin, "POST", ts.URL+"/api/assistant/admin", `{"action":"user","name":"ana","enabled":true}`); code != 200 {
-		t.Fatalf("switch on = %d %s", code, body)
+	if code, body := asstCall(t, ana, "GET", ts.URL+"/api/assistant/me", ""); code != 200 || !strings.Contains(body, `"enabled":true`) {
+		t.Errorf("me for a user = %d %s", code, body)
 	}
 	if code, _ := asstCall(t, ana, "GET", ts.URL+"/api/assistant/conv", ""); code != 200 {
-		t.Errorf("conv once switched on = %d, want 200", code)
-	}
-	asstCall(t, admin, "POST", ts.URL+"/api/assistant/admin", `{"action":"user","name":"ana","enabled":false}`)
-	if code, _ := asstCall(t, ana, "GET", ts.URL+"/api/assistant/conv", ""); code != 403 {
-		t.Errorf("conv once switched off = %d, want 403", code)
+		t.Errorf("conv for a user = %d, want 200", code)
 	}
 }
 
