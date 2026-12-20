@@ -1160,7 +1160,7 @@
     // the sign-in bar.
     // ---------------------------------------------------------------------
     var ASST_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-                   '<circle cx="12" cy="12.5" r="5"></circle><circle cx="10" cy="12" r="1" fill="currentColor" stroke="none"></circle><circle cx="14" cy="12" r="1" fill="currentColor" stroke="none"></circle><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect>' +
+                   '<circle cx="12" cy="12.5" r="5"></circle><circle cx="10" cy="12" r="1" fill="currentColor" stroke="none"></circle><circle cx="14" cy="12" r="1" fill="currentColor" stroke="none"></circle><path d="M11 14.6q1 .7 2 0" stroke-width="1.2"></path><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect>' +
                    '<rect x="18" y="10.5" width="3" height="5" rx="1.5"></rect><path d="M19.5 15.5c0 2.5-2 4.5-5.5 4.5"></path><path d="M12.5 20h1.5"></path></svg>';
     var asstMe = null;      // the one /api/assistant/me answer of this page: true = has it
 

@@ -391,10 +391,14 @@
 
         /* Office's and Records' popups: an Ayni tool group (.panel.popup.tools), laid out as ONE
            row of tiles the size of the grid's (the ids outweigh the phone rule's
-           width: 100%). Office and Tools have four: two by two. */
-        #officeMenu, #recordsMenu, #moreMenu  { flex-direction: row; gap: 4px; min-width: 0; }
-        #officeMenu .btn.large, #recordsMenu .btn.large, #moreMenu .btn.large { width: clamp(88px, 27vw, 110px); }
-        #officeMenu, #moreMenu { flex-wrap: wrap; justify-content: center; max-width: calc(2 * clamp(88px, 27vw, 110px) + 1 * 4px + 2 * 6px + 2px); }
+           width: 100%). Office and Tools are a grid: four = two by two; Tools with the
+           Assistant (five) = three on top, two centred below (2026-12-20). */
+        #officeMenu, #recordsMenu, #moreMenu  { --tile: clamp(88px, 27vw, 110px); flex-direction: row; gap: 4px; min-width: 0; }
+        #officeMenu .btn.large, #recordsMenu .btn.large, #moreMenu .btn.large { width: var(--tile); }
+        #officeMenu:popover-open, #moreMenu:popover-open { display: grid; grid-template-columns: repeat(2, var(--tile)); justify-content: center; }
+        #moreMenu:popover-open:has(> #assistantTile:not([hidden])) { grid-template-columns: repeat(6, calc((var(--tile) - 4px) / 2)); }
+        #moreMenu:has(> #assistantTile:not([hidden])) > .btn.large { grid-column: span 2; }
+        #moreMenu:has(> #assistantTile:not([hidden])) > .btn.large:nth-child(4) { grid-column: 2 / span 2; }
 
         /* Its dialog, and Mi cuenta's list of phones: rows like .acct-row, not buttons. */
         .find-row
@@ -638,7 +642,7 @@
                  the whoami script below shows it when /api/assistant/me says so, with
                  a red "!" on its icon while something is wrong (2026-12-19). -->
             <a class="btn large" id="assistantTile" href="assistant/index.html" hidden>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12.5" r="5"></circle><circle cx="10" cy="12" r="1" fill="currentColor" stroke="none"></circle><circle cx="14" cy="12" r="1" fill="currentColor" stroke="none"></circle><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect><rect x="18" y="10.5" width="3" height="5" rx="1.5"></rect><path d="M19.5 15.5c0 2.5-2 4.5-5.5 4.5"></path><path d="M12.5 20h1.5"></path></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12.5" r="5"></circle><circle cx="10" cy="12" r="1" fill="currentColor" stroke="none"></circle><circle cx="14" cy="12" r="1" fill="currentColor" stroke="none"></circle><path d="M11 14.6q1 .7 2 0" stroke-width="1.2"></path><path d="M4.5 11a7.5 7.5 0 0 1 15 0"></path><rect x="3" y="10.5" width="3" height="5" rx="1.5"></rect><rect x="18" y="10.5" width="3" height="5" rx="1.5"></rect><path d="M19.5 15.5c0 2.5-2 4.5-5.5 4.5"></path><path d="M12.5 20h1.5"></path></svg>
                 <span>Assistant</span>
                 <b class="chat-badge" hidden>!</b>
             </a>
