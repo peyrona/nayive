@@ -60,6 +60,13 @@
 # Without it the log says "LibreOffice conversion OFF" and Drive uploads those
 # files as they are. Installed on the VPS 2026-09-11.
 #
+# poppler-utils (pdftotext) is one more by-hand step, for the Assistant to read
+# PDFs (server/go/assistant_more.go):
+#
+#   sudo apt install poppler-utils
+#
+# Without it the Assistant answers that PDFs cannot be read. No restart needed.
+#
 # If the service does not run the binary, this script copies it but does NOT
 # restart anything, and prints what to change instead.
 #
