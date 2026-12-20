@@ -66,6 +66,8 @@ var glyphs = []glyph{
 		"<polyline points='22 6 12 13 2 6'></polyline>"},
 	{name: "bookmarks", svg: "<path d='M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'/>"},
 	{name: "assistant", svg: "<circle cx='12' cy='12.5' r='5'></circle>" +
+		"<line x1='10' y1='12' x2='10.01' y2='12'></line>" +
+		"<line x1='14' y1='12' x2='14.01' y2='12'></line>" +
 		"<path d='M4.5 11a7.5 7.5 0 0 1 15 0'></path>" +
 		"<rect x='3' y='10.5' width='3' height='5' rx='1.5'></rect>" +
 		"<rect x='18' y='10.5' width='3' height='5' rx='1.5'></rect>" +
